@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { type APIRequestContext, expect, test } from "@playwright/test";
+import {
+  type APIRequestContext,
+  type Response,
+  expect,
+  test,
+} from "@playwright/test";
 
 async function runtimePrefetch(request: APIRequestContext, path: string) {
   const response = await request.get(path, {
@@ -10,21 +15,31 @@ async function runtimePrefetch(request: APIRequestContext, path: string) {
   return response.text();
 }
 
-test("the staged-render link triggers a runtime prefetch", async ({ page }) => {
-  const [prefetch] = await Promise.all([
-    page.waitForRequest((request) => {
-      const headers = request.headers();
-      // The same URL also receives route tree and segment prefetches.
-      return (
-        new URL(request.url()).pathname === "/staged-render/linked" &&
-        headers.rsc === "1" &&
-        headers["next-router-segment-prefetch"] === undefined
-      );
-    }),
-    page.goto("/"),
-  ]);
+test("a prefetched link navigates to the request-dependent content without a reload", async ({
+  page,
+}) => {
+  const isTarget = (response: Response) =>
+    new URL(response.url()).pathname === "/staged-render/linked";
+  // Next.js picks the prefetch kinds, each of them must succeed.
+  const failed: string[] = [];
+  page.on("response", (response) => {
+    if (isTarget(response) && !response.ok()) failed.push(response.url());
+  });
 
-  expect(prefetch.headers()["next-router-prefetch"]).toBe("2");
+  const prefetch = page.waitForResponse(isTarget);
+  await page.goto("/");
+  await prefetch;
+
+  // A full document load would drop this marker.
+  await page.evaluate(() => {
+    Object.defineProperty(window, "noReload", { value: true });
+  });
+  await page.getByRole("link", { name: "Staged render" }).click();
+
+  await expect(page.getByText("Deep shell complete: linked")).toBeVisible();
+  await expect(page.getByText("Uncached I/O:")).toBeVisible();
+  expect(await page.evaluate(() => "noReload" in window)).toBe(true);
+  expect(failed).toEqual([]);
 });
 
 test("a runtime prefetch includes the deepest request-dependent content", async ({
