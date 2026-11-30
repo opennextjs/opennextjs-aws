@@ -1,3 +1,4 @@
+import cookieParser from "cookie";
 import { getQueryFromIterator } from "http/util.js";
 
 export function removeUndefinedFromQuery(
@@ -32,4 +33,21 @@ export function extractHostFromHeaders(
  */
 export function getQueryFromSearchParams(searchParams: URLSearchParams) {
   return getQueryFromIterator(searchParams.entries());
+}
+
+/**
+ * Parse the request cookie header.
+ *
+ * Multiple cookie headers must be joined with `"; "` beforehand.
+ * The first value of a duplicate cookie wins, like in Next.js.
+ *
+ * @param cookieHeader The `cookie` header value
+ * @returns The cookies, `{}` when there is no header
+ */
+export function parseCookies(
+  cookieHeader: string | null | undefined,
+): Record<string, string> {
+  return cookieHeader
+    ? (cookieParser.parse(cookieHeader) as Record<string, string>)
+    : {};
 }
