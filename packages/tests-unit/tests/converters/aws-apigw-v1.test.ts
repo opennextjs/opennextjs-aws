@@ -253,7 +253,7 @@ describe("convertFrom", () => {
       body: Buffer.from('{"message":"Hello, world!"}'),
       headers: {
         "content-type": "application/json",
-        cookie: "test1=1,test2=2",
+        cookie: "test1=1; test2=2",
       },
       remoteAddress: "::1",
       query: {},
