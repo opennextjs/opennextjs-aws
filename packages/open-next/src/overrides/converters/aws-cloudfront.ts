@@ -7,7 +7,6 @@ import type {
   CloudFrontRequestEvent,
   CloudFrontRequestResult,
 } from "aws-lambda";
-import cookieParser from "cookie";
 import { parseSetCookieHeader } from "http/util";
 import type {
   InternalEvent,
@@ -19,7 +18,7 @@ import { fromReadableStream } from "utils/stream";
 
 import { debug } from "../../adapters/logger";
 import { convertToQuery, convertToQueryString } from "../../core/routing/util";
-import { extractHostFromHeaders } from "./utils";
+import { extractHostFromHeaders, parseCookies } from "./utils";
 
 const cloudfrontBlacklistedHeaders = [
   // Disallowed headers, see: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/edge-function-restrictions-all.html#function-restrictions-disallowed-headers
@@ -72,6 +71,16 @@ function normalizeCloudFrontRequestEventHeaders(
 
   for (const [key, values] of Object.entries(rawHeaders)) {
     const lowerKey = key.toLowerCase();
+    if (lowerKey === "cookie") {
+      const cookie = values
+        .map(({ value }) => value)
+        .filter(Boolean)
+        .join("; ");
+      if (cookie) {
+        headers[lowerKey] = cookie;
+      }
+      continue;
+    }
     for (const { value } of values) {
       if (value) {
         headers[lowerKey] = value;
@@ -106,9 +115,7 @@ async function convertFromCloudFrontRequestEvent(
     headers,
     remoteAddress: clientIp,
     query: convertToQuery(querystring),
-    cookies: headers.cookie
-      ? (cookieParser.parse(headers.cookie) as Record<string, string>)
-      : {},
+    cookies: parseCookies(headers.cookie),
   };
 }
 
