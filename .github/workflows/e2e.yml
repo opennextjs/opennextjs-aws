@@ -187,6 +187,10 @@ jobs:
       - name: Install Nextjs in app-pages-router
         working-directory: examples/app-pages-router
         run: pnpm add next@${{ needs.check_next_version.outputs.previousNextVersion }}
+
+      - name: Install Nextjs in cache-components
+        working-directory: examples/cache-components
+        run: pnpm add next@${{ needs.check_next_version.outputs.previousNextVersion }}
       # We do not install the latest canary of Next in the experimental app.
 
       # Setup playwright
