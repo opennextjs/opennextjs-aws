@@ -1,4 +1,4 @@
-import { unstable_cacheLife, unstable_cacheTag } from "next/cache";
+import { cacheLife, cacheTag } from "next/cache";
 
 export async function FullyCachedComponent() {
   "use cache";
@@ -11,7 +11,7 @@ export async function FullyCachedComponent() {
 
 export async function FullyCachedComponentWithTag() {
   "use cache";
-  unstable_cacheTag("fullyTagged");
+  cacheTag("fullyTagged");
   return (
     <div>
       <p data-testid="fully-cached-with-tag">{Date.now()}</p>
@@ -21,8 +21,9 @@ export async function FullyCachedComponentWithTag() {
 
 export async function ISRComponent() {
   "use cache";
-  unstable_cacheLife({
-    stale: 1,
+  cacheLife({
+    // A `stale` under 5 minutes would exclude the entry from the static shell.
+    stale: 300,
     revalidate: 5,
   });
   return (

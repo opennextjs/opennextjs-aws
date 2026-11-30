@@ -82,29 +82,28 @@ test.describe("Composable Cache", () => {
     expect(response.status()).toEqual(200);
     expect(await response.text()).toEqual("DONE");
 
-    let refreshedResponse = await page.goto(path);
-    let refreshedText = await taggedComponent.textContent();
-    for (
-      let attempt = 0;
-      attempt < 10 && refreshedText === initialText;
-      attempt++
-    ) {
-      await page.waitForTimeout(1000);
-      refreshedResponse = await page.goto(path);
+    // While the expired page is regenerated, the fallback shell (with no cache header and the
+    // build time value) is served, so wait for a cache entry with a new value.
+    let refreshedText: string | null = null;
+    let cacheHeader: string | undefined;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const refreshedHeaders = (await page.goto(path))?.headers() ?? {};
       refreshedText = await taggedComponent.textContent();
+      cacheHeader =
+        refreshedHeaders["x-nextjs-cache"] ??
+        refreshedHeaders["x-opennext-cache"];
+      if (cacheHeader !== undefined && refreshedText !== initialText) {
+        break;
+      }
+      await page.waitForTimeout(1000);
     }
 
     // `cacheTag` inside a `use cache` function propagates to the enclosing page entry, so
     // a changed value proves the page entry was invalidated and not just the inner
     // composable cache entry.
     expect(refreshedText).not.toEqual(initialText);
-    const cacheHeader =
-      refreshedResponse?.headers()["x-nextjs-cache"] ??
-      refreshedResponse?.headers()["x-opennext-cache"];
-    // `revalidateTag` expires the tag immediately, so the request that returns the new
-    // content is normally a blocking MISS. If the revalidation marker lands late, an
-    // earlier request may be served from cache and the new content then surfaces on a
-    // later HIT.
+    // If the revalidation marker lands late, an earlier request may be served from cache
+    // and the new content then surfaces on a later HIT.
     expect(cacheHeader).toMatch(/^(MISS|HIT)$/);
   });
 
