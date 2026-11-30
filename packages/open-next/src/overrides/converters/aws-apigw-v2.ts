@@ -2,7 +2,6 @@ import type {
   APIGatewayProxyEventV2,
   APIGatewayProxyResultV2,
 } from "aws-lambda";
-import cookieParser from "cookie";
 import { parseSetCookieHeader } from "http/util";
 import type { InternalEvent, InternalResult } from "types/open-next";
 import type { Converter } from "types/overrides";
@@ -10,7 +9,11 @@ import { fromReadableStream } from "utils/stream";
 
 import { debug } from "../../adapters/logger";
 import { convertToQuery } from "../../core/routing/util";
-import { extractHostFromHeaders, removeUndefinedFromQuery } from "./utils";
+import {
+  extractHostFromHeaders,
+  parseCookies,
+  removeUndefinedFromQuery,
+} from "./utils";
 
 // Not sure which one is really needed as this is not documented anywhere but server actions redirect are not working without this,
 // it causes a 500 error from cloudfront itself with a 'x-amzErrortype: InternalFailure' header
@@ -88,9 +91,7 @@ async function convertFromAPIGatewayProxyEventV2(
     headers,
     remoteAddress: requestContext.http.sourceIp,
     query: removeUndefinedFromQuery(convertToQuery(rawQueryString)),
-    cookies: headers.cookie
-      ? (cookieParser.parse(headers.cookie) as Record<string, string>)
-      : {},
+    cookies: parseCookies(headers.cookie),
   };
 }
 
