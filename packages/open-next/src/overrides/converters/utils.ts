@@ -36,13 +36,16 @@ export function getQueryFromSearchParams(searchParams: URLSearchParams) {
 }
 
 /**
- * Parse the cookie header, the first value of a duplicate cookie wins
+ * Parse the request cookie header.
  *
- * @param cookieHeader
- * @returns The cookies
+ * Multiple cookie headers must be joined with `"; "` beforehand.
+ * The first value of a duplicate cookie wins, like in Next.js.
+ *
+ * @param cookieHeader The `cookie` header value
+ * @returns The cookies, `{}` when there is no header
  */
 export function parseCookies(
-  cookieHeader: string | undefined,
+  cookieHeader: string | null | undefined,
 ): Record<string, string> {
   return cookieHeader
     ? (cookieParser.parse(cookieHeader) as Record<string, string>)

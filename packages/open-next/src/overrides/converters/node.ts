@@ -1,9 +1,12 @@
 import type { IncomingMessage } from "node:http";
 
-import cookieParser from "cookie";
 import type { InternalResult } from "types/open-next";
 import type { Converter } from "types/overrides";
-import { extractHostFromHeaders, getQueryFromSearchParams } from "./utils.js";
+import {
+  extractHostFromHeaders,
+  getQueryFromSearchParams,
+  parseCookies,
+} from "./utils.js";
 
 const converter: Converter = {
   convertFrom: async (req: IncomingMessage & { protocol?: string }) => {
@@ -31,10 +34,7 @@ const converter: Converter = {
     );
     const query = getQueryFromSearchParams(url.searchParams);
 
-    const cookieHeader = req.headers.cookie;
-    const cookies = cookieHeader
-      ? (cookieParser.parse(cookieHeader) as Record<string, string>)
-      : {};
+    const cookies = parseCookies(req.headers.cookie);
 
     return {
       type: "core",

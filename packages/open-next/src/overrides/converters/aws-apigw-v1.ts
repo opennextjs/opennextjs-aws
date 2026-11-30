@@ -13,7 +13,6 @@ import {
 function normalizeAPIGatewayProxyEventHeaders(
   event: APIGatewayProxyEvent,
 ): Record<string, string> {
-  event.multiValueHeaders;
   const headers: Record<string, string> = {};
 
   for (const [key, values] of Object.entries(event.multiValueHeaders || {})) {

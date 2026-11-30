@@ -71,19 +71,12 @@ function normalizeCloudFrontRequestEventHeaders(
 
   for (const [key, values] of Object.entries(rawHeaders)) {
     const lowerKey = key.toLowerCase();
-    if (lowerKey === "cookie") {
-      const cookie = values
-        .map(({ value }) => value)
-        .filter(Boolean)
-        .join("; ");
-      if (cookie) {
-        headers[lowerKey] = cookie;
-      }
-      continue;
-    }
     for (const { value } of values) {
       if (value) {
-        headers[lowerKey] = value;
+        headers[lowerKey] =
+          lowerKey === "cookie" && headers.cookie
+            ? `${headers.cookie}; ${value}`
+            : value;
       }
     }
   }
