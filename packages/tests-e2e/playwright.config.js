@@ -28,7 +28,7 @@ export default defineConfig({
       testMatch: ["tests/cacheComponents/*.test.ts"],
       use: {
         baseURL:
-          process.env.CACHE_COMPONENTS_APP_URL || "http://localhost:3005",
+          process.env.CACHE_COMPONENTS_APP_URL || "http://localhost:3004",
       },
     },
   ],
