@@ -82,6 +82,29 @@ describe("installDependencies", () => {
     expect(command).not.toContain("--target");
   });
 
+  it("should install in a temp dir named after outputDir", () => {
+    installDependencies(outputDir, { packages: ["sharp@0.35.5"] });
+
+    const { cwd } = vi.mocked(execSync).mock.calls[0][1] as { cwd: string };
+    expect(cwd).toContain(
+      path.join(os.tmpdir(), `open-next-install-${path.basename(outputDir)}`),
+    );
+  });
+
+  it("should log the missing packages when the install fails", () => {
+    const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+    vi.mocked(execSync).mockImplementationOnce(() => {
+      throw new Error("npm failed");
+    });
+
+    installDependencies(outputDir, { packages: ["sharp@0.35.5"] });
+
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Could not install sharp@0.35.5"),
+    );
+    error.mockRestore();
+  });
+
   it("should pass additionalArgs to the install command", () => {
     installDependencies(outputDir, {
       packages: ["sharp@0.35.5"],
