@@ -1,11 +1,14 @@
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
-import cookieParser from "cookie";
 import type { InternalEvent, InternalResult } from "types/open-next";
 import type { Converter } from "types/overrides";
 import { fromReadableStream } from "utils/stream";
 
 import { debug } from "../../adapters/logger";
-import { extractHostFromHeaders, removeUndefinedFromQuery } from "./utils";
+import {
+  extractHostFromHeaders,
+  parseCookies,
+  removeUndefinedFromQuery,
+} from "./utils";
 
 function normalizeAPIGatewayProxyEventHeaders(
   event: APIGatewayProxyEvent,
@@ -15,12 +18,14 @@ function normalizeAPIGatewayProxyEventHeaders(
 
   for (const [key, values] of Object.entries(event.multiValueHeaders || {})) {
     if (values) {
-      headers[key.toLowerCase()] = values.join(",");
+      const lowerKey = key.toLowerCase();
+      headers[lowerKey] = values.join(lowerKey === "cookie" ? "; " : ",");
     }
   }
   for (const [key, value] of Object.entries(event.headers || {})) {
-    if (value) {
-      headers[key.toLowerCase()] = value;
+    const lowerKey = key.toLowerCase();
+    if (value && !(lowerKey === "cookie" && headers.cookie)) {
+      headers[lowerKey] = value;
     }
   }
   return headers;
@@ -72,20 +77,6 @@ function normalizeAPIGatewayProxyEventMultiValueQueryStringParameters(
   return params;
 }
 
-function normalizeAPIGatewayProxyEventCookies(
-  event: APIGatewayProxyEvent,
-): Record<string, string> {
-  const cookies: Record<string, string> = {};
-  for (const [key, values] of Object.entries(event.multiValueHeaders || {})) {
-    if (key.toLowerCase() === "cookie" && values) {
-      for (const value of values) {
-        Object.assign(cookies, cookieParser.parse(value));
-      }
-    }
-  }
-  return cookies;
-}
-
 async function convertFromAPIGatewayProxyEvent(
   event: APIGatewayProxyEvent,
 ): Promise<InternalEvent> {
@@ -102,7 +93,7 @@ async function convertFromAPIGatewayProxyEvent(
     query: removeUndefinedFromQuery(
       normalizeAPIGatewayProxyEventMultiValueQueryStringParameters(event),
     ),
-    cookies: normalizeAPIGatewayProxyEventCookies(event),
+    cookies: parseCookies(headers.cookie),
   };
 }
 
