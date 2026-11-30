@@ -1,8 +1,9 @@
 import { FullyCachedComponentWithTag } from "@/components/cached";
 import { Suspense } from "react";
 
+// Cache Components require at least one result, the tested ids are generated on demand.
 export function generateStaticParams() {
-  return [];
+  return [{ id: "prerendered" }];
 }
 
 export default async function Page({

@@ -7,6 +7,7 @@ export default function Home() {
       <Link href="/staged-render/linked" prefetch>
         Staged render
       </Link>
+      <Link href="/ppr">Incremental PPR</Link>
     </main>
   );
 }
