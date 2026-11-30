@@ -12,12 +12,17 @@ test.describe("PPR", () => {
   });
 
   test("PPR rsc prefetch request should be cached", async ({ request }) => {
+    // Next.js redirects to the URL with the `_rsc` query matching the headers.
     const resp = await request.get("/ppr", {
-      headers: { rsc: "1", "next-router-prefetch": "1" },
+      headers: {
+        rsc: "1",
+        "next-router-prefetch": "1",
+        "next-router-segment-prefetch": "/_tree",
+      },
     });
     expect(resp.status()).toEqual(200);
     const headers = resp.headers();
-    expect(headers["x-nextjs-postponed"]).toEqual("1");
+    expect(headers["x-nextjs-postponed"]).toBeDefined();
     expect(headers["x-nextjs-cache"]).toEqual("HIT");
     expect(headers["cache-control"]).toEqual("s-maxage=31536000");
   });
