@@ -297,6 +297,93 @@ describe("convertFrom", () => {
     });
   });
 
+  it("Should join several Cookie values", async () => {
+    const event: APIGatewayProxyEvent = {
+      body: null,
+      headers: {
+        Cookie: "b=2",
+      },
+      multiValueHeaders: {
+        Cookie: ["a=1", "b=2"],
+      },
+      httpMethod: "GET",
+      isBase64Encoded: false,
+      path: "/",
+      pathParameters: null,
+      queryStringParameters: null,
+      multiValueQueryStringParameters: null,
+      stageVariables: null,
+      requestContext: {
+        identity: {
+          sourceIp: "::1",
+        },
+      } as any,
+      resource: "",
+    };
+
+    const response = await converter.convertFrom(event);
+
+    expect(response.headers.cookie).toBe("a=1; b=2");
+    expect(response.cookies).toEqual({ a: "1", b: "2" });
+  });
+
+  it("Should parse the Cookie header without multiValueHeaders", async () => {
+    const event: APIGatewayProxyEvent = {
+      body: null,
+      headers: {
+        Cookie: "a=1; b=2",
+      },
+      multiValueHeaders: undefined as any,
+      httpMethod: "GET",
+      isBase64Encoded: false,
+      path: "/",
+      pathParameters: null,
+      queryStringParameters: null,
+      multiValueQueryStringParameters: null,
+      stageVariables: null,
+      requestContext: {
+        identity: {
+          sourceIp: "::1",
+        },
+      } as any,
+      resource: "",
+    };
+
+    const response = await converter.convertFrom(event);
+
+    expect(response.headers.cookie).toBe("a=1; b=2");
+    expect(response.cookies).toEqual({ a: "1", b: "2" });
+  });
+
+  it("Should keep the first value of a duplicate cookie", async () => {
+    const event: APIGatewayProxyEvent = {
+      body: null,
+      headers: {
+        Cookie: "a=3",
+      },
+      multiValueHeaders: {
+        Cookie: ["a=1; a=2", "a=3"],
+      },
+      httpMethod: "GET",
+      isBase64Encoded: false,
+      path: "/",
+      pathParameters: null,
+      queryStringParameters: null,
+      multiValueQueryStringParameters: null,
+      stageVariables: null,
+      requestContext: {
+        identity: {
+          sourceIp: "::1",
+        },
+      } as any,
+      resource: "",
+    };
+
+    const response = await converter.convertFrom(event);
+
+    expect(response.cookies).toEqual({ a: "1" });
+  });
+
   it("Should handle base64 encoded body", async () => {
     const event: APIGatewayProxyEvent = {
       body: Buffer.from("Hello, world!").toString("base64"),
