@@ -22,7 +22,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { getInstalledNextPackages } from "./util.js";
 
-// The rule of an app with a dynamic route
+// The paths of an app with a dynamic route
 const paths = { "/items/[id]": "/items/_forwarded-action" };
 const rule = createRule(paths);
 
@@ -72,9 +72,6 @@ describe.each(getInstalledNextPackages())(
       "should guard the forwarding of %s exactly once",
       (filePath) => {
         const code = readFileSync(filePath, "utf8");
-        expect(filePath).toMatch(
-          patchForwardedActionPath.patches[1].pathFilter,
-        );
         expect(
           applyRule(forwardOnceRule, parseCode(code)).matches,
         ).toHaveLength(1);

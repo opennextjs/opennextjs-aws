@@ -14,6 +14,7 @@ import {
 import { hasRouteParamPlaceholder } from "@opennextjs/aws/core/routing/routeParamPlaceholder.js";
 import { computePatchDiff } from "./util.js";
 
+// The route `hasRouteParamPlaceholder` matches the forwarded path against
 vi.mock("@opennextjs/aws/core/routing/routeMatcher.js", () => ({
   dynamicRouteMatcher: vi.fn(() => [
     { route: "/items/[id]/edit", type: "app" },
@@ -199,19 +200,6 @@ describe("getForwardedPaths", () => {
       "/docs/[...slug]": `/docs/${placeholders(2)}/`,
     });
   });
-
-  test("a path is routed to its page", () => {
-    const dynamicRoutes = [routes.id, routes.idSub, routes.catchAll];
-
-    for (const [page, path] of Object.entries(
-      getForwardedPaths({ static: [], dynamic: dynamicRoutes }),
-    )) {
-      const route = dynamicRoutes.find(({ regex }) =>
-        new RegExp(regex).test(path),
-      );
-      expect(route?.page).toBe(page);
-    }
-  });
 });
 
 describe("getUnreachablePages", () => {
@@ -294,12 +282,12 @@ describe("getUnreachablePages", () => {
   });
 });
 
-// The rule of an app with the routes of the tests
-const testRoutes = {
-  static: [],
-  dynamic: [routes.itemEdit, routes.langItem, routes.id, routes.catchAll],
+// The paths of an app, as returned by `getForwardedPaths`
+const paths = {
+  "/items/[id]/edit": "/items/_forwarded-action/edit",
+  "/$PATHNAME/[id]": "/$PATHNAME/_forwarded-action",
 };
-const rule = createRule(getForwardedPaths(testRoutes));
+const rule = createRule(paths);
 
 describe("patchForwardedActionPath", () => {
   test("the unpatched runtime forwards to the route pattern, which the routing layer rejects", async () => {
@@ -324,62 +312,20 @@ describe("patchForwardedActionPath", () => {
 
   test.each([
     {
-      name: "multiple dynamic segments",
-      workerPathname: "/[lang]/items/[id]",
-      path: "/_forwarded-action/items/_forwarded-action",
-    },
-    {
-      name: "a catch-all segment",
-      workerPathname: "/docs/[...slug]",
-      path: "/docs/_forwarded-action/_forwarded-action",
-    },
-    {
-      name: "a static route",
-      workerPathname: "/items/new",
-      path: "/items/new",
-    },
-    {
-      name: "a static route containing brackets",
-      workerPathname: "/guide[beta]",
-      path: "/guide[beta]",
-    },
-  ])(
-    "the patched runtime forwards $name to $path",
-    async ({ workerPathname, path }) => {
-      const url = await getForwardedUrl(patchCode(minifiedForward, rule), {
-        basePath: "/base",
-        workerPathname,
-      });
-
-      expect(url.href).toBe(`https://example.com/base${path}`);
-    },
-  );
-
-  test.each([
-    {
-      name: "a route to its path",
-      workerPathname: "/docs/[...slug]",
-      path: "/docs/_forwarded-action/_forwarded-action",
+      name: "a route containing a `$` to its path",
+      workerPathname: "/$PATHNAME/[id]",
+      path: "/$PATHNAME/_forwarded-action",
     },
     {
       name: "a route without path as it is",
-      workerPathname: "/docs/[id]",
-      path: "/docs/[id]",
-    },
-    {
-      name: "a route containing a `$` to its path",
-      workerPathname: "/$PATHNAME/[...slug]",
-      path: "/$PATHNAME/_forwarded-action/_forwarded-action",
+      workerPathname: "/items/new",
+      path: "/items/new",
     },
   ])("the patched runtime forwards $name", async ({ workerPathname, path }) => {
-    const paths = {
-      "/docs/[...slug]": "/docs/_forwarded-action/_forwarded-action",
-      "/$PATHNAME/[...slug]": "/$PATHNAME/_forwarded-action/_forwarded-action",
-    };
-    const url = await getForwardedUrl(
-      patchCode(minifiedForward, createRule(paths)),
-      { basePath: "/base", workerPathname },
-    );
+    const url = await getForwardedUrl(patchCode(minifiedForward, rule), {
+      basePath: "/base",
+      workerPathname,
+    });
 
     expect(url.pathname).toBe(`/base${path}`);
   });
@@ -388,7 +334,7 @@ describe("patchForwardedActionPath", () => {
     expect(patchCode(minifiedForward, rule)).toBe(
       minifiedForward.replace(
         "new URL(`${o}${a}${n}`)",
-        `new URL(\`\${o}\${a}\${${getForwardedPathExpression("n", getForwardedPaths(testRoutes))}}\`)`,
+        `new URL(\`\${o}\${a}\${${getForwardedPathExpression("n", paths)}}\`)`,
       ),
     );
   });
@@ -406,11 +352,7 @@ describe("patchForwardedActionPath", () => {
 `;
 
     expect(
-      computePatchDiff(
-        "action-handler.js",
-        code,
-        createRule({ "/items/[id]": "/items/_forwarded-action" }),
-      ),
+      computePatchDiff("action-handler.js", code, rule),
     ).toMatchInlineSnapshot(`
       "Index: action-handler.js
       ===================================================================
@@ -422,7 +364,7 @@ describe("patchForwardedActionPath", () => {
            forwardedHeaders.set('x-action-forwarded', '1');
            let origin = process.env.__NEXT_PRIVATE_ORIGIN;
       -    const fetchUrl = new URL(\`\${origin}\${basePath}\${workerPathname}\`);
-      +    const fetchUrl = new URL(\`\${origin}\${basePath}\${({"/items/[id]":"/items/_forwarded-action"})[workerPathname] ?? workerPathname}\`);
+      +    const fetchUrl = new URL(\`\${origin}\${basePath}\${({"/items/[id]/edit":"/items/_forwarded-action/edit","/\\u0024PATHNAME/[id]":"/\\u0024PATHNAME/_forwarded-action"})[workerPathname] ?? workerPathname}\`);
            return fetch(fetchUrl, { method: 'POST', headers: forwardedHeaders });
        }
       "

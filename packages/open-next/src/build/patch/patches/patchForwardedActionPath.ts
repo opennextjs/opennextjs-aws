@@ -48,8 +48,8 @@ function createPageMatcher(
  * catch-all. No fixed number works for every app: a `[a]/[b]` or a `[a]/[...rest]` sibling takes
  * the paths with two segments.
  *
- * A route that no path reaches gets one placeholder per dynamic segment (see
- * `getUnreachablePages`). I.e. a Pages Router page named `_forwarded-action` takes the path.
+ * A route that no path reaches (i.e. shadowed by its siblings, or by a Pages Router page named
+ * `_forwarded-action`) gets one placeholder per dynamic segment, see `getUnreachablePages`.
  *
  * With `trailingSlash`, a path without a trailing slash would be redirected: the path of every
  * route, static or dynamic, ends with a slash.
@@ -63,7 +63,6 @@ export function getForwardedPaths(
   trailingSlash = false,
 ): ForwardedPaths {
   const getPage = createPageMatcher(routes);
-  const isRoutedTo = (path: string, page: string) => getPage(path) === page;
   const getDepth = (path: string) => path.split("/").length;
   // A path deeper than every route only matches catch-alls, one more segment changes nothing.
   const maxDepth = Math.max(
@@ -82,13 +81,14 @@ export function getForwardedPaths(
     return [
       page,
       withTrailingSlash(
-        candidates.find((candidate) => isRoutedTo(candidate, page)) ?? path,
+        candidates.find((candidate) => getPage(candidate) === page) ?? path,
       ),
     ];
   });
-  const staticPaths = trailingSlash
-    ? routes.static.map(({ page }) => [page, withTrailingSlash(page)])
-    : [];
+  const staticPaths = routes.static.map(({ page }) => [
+    page,
+    withTrailingSlash(page),
+  ]);
 
   return Object.fromEntries(
     [...staticPaths, ...dynamicPaths].filter(([page, path]) => page !== path),
@@ -122,7 +122,8 @@ const loggedWarnings = new Set<string>();
 /**
  * Returns the source of the expression computing the path to forward to.
  *
- * A route without a forwarded path (i.e. a static route) is forwarded to as it is.
+ * A route that is not in `paths` (i.e. a static route without `trailingSlash`) is forwarded to as
+ * it is.
  *
  * @param pathname The source of the expression holding the route pattern
  * @param paths The path to forward to, by route pattern
@@ -138,7 +139,7 @@ export function getForwardedPathExpression(
 }
 
 /**
- * Returns the rule replacing the dynamic segments in the path of a forwarded Server Action request.
+ * Returns the rule replacing the path of a forwarded Server Action request.
  *
  * When a Server Action is posted to a page whose bundle does not contain it, Next forwards the
  * request over HTTP to a page that does (`createForwardedActionResponse`). The path of that
@@ -151,6 +152,8 @@ export function getForwardedPathExpression(
  * - the routing layer sends a path containing a placeholder to the 404 page, encoded or not
  *   (see `hasRouteParamPlaceholder`)
  * Next then replies `200 {}` or `409` and the action never runs.
+ *
+ * The path is looked up in `paths`, computed at build time from the routes manifest.
  *
  * The pattern only matches plain identifiers: the request following a redirect from an action
  * (`${origin}${url.pathname}${url.search}`) and the patched code do not match.
@@ -210,17 +213,15 @@ constraints:
 fix: ($WORKER && !$REQ.headers["x-action-forwarded"])
 `;
 
-const runtimePathFilter = getCrossPlatformPathRegex(
-  String.raw`app-page[\w-]*\.runtime\.prod\.js$`,
-  { escape: false },
-);
-
 export const patchForwardedActionPath: CodePatcher = {
   name: "patch-forwarded-action-path",
   patches: [
     {
       // Production servers only load the compiled runtimes, not `app-render/action-handler.js`
-      pathFilter: runtimePathFilter,
+      pathFilter: getCrossPlatformPathRegex(
+        String.raw`app-page[\w-]*\.runtime\.prod\.js$`,
+        { escape: false },
+      ),
       contentFilter: /x-action-forwarded/,
       patchCode: async ({ code, manifests }) => {
         const { routes } = manifests.routesManifest;
@@ -231,7 +232,7 @@ export const patchForwardedActionPath: CodePatcher = {
             "No path is routed to these pages, a Server Action forwarded to them will not run:",
             ...unreachable.map(
               ({ page, path, routedTo }) =>
-                `- ${page}: ${path} is ${routedTo ? `routed to ${routedTo}` : "not routed"}`,
+                `- ${page}: ${path} is routed to ${routedTo ?? "no page"}`,
             ),
           ].join("\n");
           if (!loggedWarnings.has(warning)) {
@@ -239,13 +240,8 @@ export const patchForwardedActionPath: CodePatcher = {
             logger.warn(warning);
           }
         }
-        return patchCode(code, createRule(paths));
+        return patchCode(patchCode(code, createRule(paths)), forwardOnceRule);
       },
-    },
-    {
-      pathFilter: runtimePathFilter,
-      contentFilter: /x-action-forwarded/,
-      patchCode: async ({ code }) => patchCode(code, forwardOnceRule),
     },
   ],
 };
