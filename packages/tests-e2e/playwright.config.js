@@ -24,10 +24,11 @@ export default defineConfig({
       },
     },
     {
-      name: "experimental",
-      testMatch: ["tests/experimental/*.test.ts"],
+      name: "cacheComponents",
+      testMatch: ["tests/cacheComponents/*.test.ts"],
       use: {
-        baseURL: process.env.EXPERIMENTAL_APP_URL || "http://localhost:3004",
+        baseURL:
+          process.env.CACHE_COMPONENTS_APP_URL || "http://localhost:3004",
       },
     },
   ],

@@ -2,7 +2,7 @@ import type { SSTConfig } from "sst";
 
 import { AppPagesRouter } from "./stacks/AppPagesRouter";
 import { AppRouter } from "./stacks/AppRouter";
-import { Experimental } from "./stacks/Experimental";
+import { CacheComponents } from "./stacks/CacheComponents";
 import { PagesRouter } from "./stacks/PagesRouter";
 
 export default {
@@ -17,6 +17,6 @@ export default {
       .stack(AppRouter)
       .stack(PagesRouter)
       .stack(AppPagesRouter)
-      .stack(Experimental);
+      .stack(CacheComponents);
   },
 } satisfies SSTConfig;

@@ -326,4 +326,83 @@ describe("convertFrom", () => {
       cookies: {},
     });
   });
+
+  it("Should parse cookies", async () => {
+    const event = createEvent({
+      clientIp: "::1",
+      headers: {
+        cookie: [
+          {
+            key: "Cookie",
+            value: "foo=bar; token=abc==; hello=hello%20world",
+          },
+        ],
+      },
+      method: "GET",
+      querystring: "",
+      uri: "/",
+      origin: {} as any,
+    });
+
+    const response = await converter.convertFrom(event);
+
+    expect(response).toEqual({
+      type: "core",
+      method: "GET",
+      rawPath: "/",
+      url: "https://on/",
+      body: Buffer.from(""),
+      headers: {
+        cookie: "foo=bar; token=abc==; hello=hello%20world",
+      },
+      remoteAddress: "::1",
+      query: {},
+      cookies: {
+        foo: "bar",
+        token: "abc==",
+        hello: "hello world",
+      },
+    });
+  });
+
+  it("Should join several cookie entries", async () => {
+    const event = createEvent({
+      clientIp: "::1",
+      headers: {
+        cookie: [
+          { key: "Cookie", value: "a=1" },
+          { key: "Cookie", value: "b=2" },
+        ],
+      },
+      method: "GET",
+      querystring: "",
+      uri: "/",
+      origin: {} as any,
+    });
+
+    const response = await converter.convertFrom(event);
+
+    expect(response.headers.cookie).toBe("a=1; b=2");
+    expect(response.cookies).toEqual({ a: "1", b: "2" });
+  });
+
+  it("Should keep the first value of a duplicate cookie", async () => {
+    const event = createEvent({
+      clientIp: "::1",
+      headers: {
+        cookie: [
+          { key: "Cookie", value: "a=1" },
+          { key: "Cookie", value: "a=2" },
+        ],
+      },
+      method: "GET",
+      querystring: "",
+      uri: "/",
+      origin: {} as any,
+    });
+
+    const response = await converter.convertFrom(event);
+
+    expect(response.cookies).toEqual({ a: "1" });
+  });
 });
