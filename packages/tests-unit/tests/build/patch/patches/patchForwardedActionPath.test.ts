@@ -192,13 +192,25 @@ describe("getForwardedPaths", () => {
           ],
           dynamic: [routes.id, routes.catchAll],
         },
-        true,
+        { trailingSlash: true },
       ),
     ).toEqual({
       "/items/new": "/items/new/",
       "/docs/[id]": `/docs/${placeholders(1)}/`,
       "/docs/[...slug]": `/docs/${placeholders(2)}/`,
     });
+  });
+
+  test("with trailingSlash and skipTrailingSlashRedirect, no slash is added", () => {
+    expect(
+      getForwardedPaths(
+        {
+          static: [{ page: "/items/new", regex: "^/items/new(?:/)?$" }],
+          dynamic: [routes.id],
+        },
+        { trailingSlash: true, skipTrailingSlashRedirect: true },
+      ),
+    ).toEqual({ "/docs/[id]": `/docs/${placeholders(1)}` });
   });
 });
 

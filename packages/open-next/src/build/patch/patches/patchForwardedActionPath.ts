@@ -1,4 +1,4 @@
-import type { RouteDefinition } from "types/next-types.js";
+import type { NextConfig, RouteDefinition } from "types/next-types.js";
 import { getCrossPlatformPathRegex } from "utils/regex.js";
 import logger from "../../../logger.js";
 import { patchCode } from "../astCodePatcher.js";
@@ -52,16 +52,21 @@ function createPageMatcher(
  * `_forwarded-action`) gets one placeholder per dynamic segment, see `getUnreachablePages`.
  *
  * With `trailingSlash`, a path without a trailing slash would be redirected: the path of every
- * route, static or dynamic, ends with a slash.
+ * route, static or dynamic, ends with a slash. Not with `skipTrailingSlashRedirect`, which disables
+ * the redirect: the slashes are left to the app (i.e. its middleware), as in Next.
  *
  * @param routes The static and dynamic routes of the routes manifest, in matching order
- * @param trailingSlash Whether `trailingSlash` is set in the Next config
+ * @param config The Next config
  * @returns The path to forward to, for each route that is not forwarded to as it is
  */
 export function getForwardedPaths(
   routes: Routes,
-  trailingSlash = false,
+  {
+    trailingSlash,
+    skipTrailingSlashRedirect,
+  }: Pick<NextConfig, "trailingSlash" | "skipTrailingSlashRedirect"> = {},
 ): ForwardedPaths {
+  const addTrailingSlash = trailingSlash && !skipTrailingSlashRedirect;
   const getPage = createPageMatcher(routes);
   const getDepth = (path: string) => path.split("/").length;
   // A path deeper than every route only matches catch-alls, one more segment changes nothing.
@@ -70,7 +75,7 @@ export function getForwardedPaths(
     ...routes.dynamic.map(({ page }) => getDepth(page)),
   );
   const withTrailingSlash = (path: string) =>
-    trailingSlash && !path.endsWith("/") ? `${path}/` : path;
+    addTrailingSlash && !path.endsWith("/") ? `${path}/` : path;
 
   const dynamicPaths = routes.dynamic.map(({ page }) => {
     const path = page.replace(DYNAMIC_SEGMENT_REGEX, `/${PLACEHOLDER}`);
@@ -122,8 +127,8 @@ const loggedWarnings = new Set<string>();
 /**
  * Returns the source of the expression computing the path to forward to.
  *
- * A route that is not in `paths` (i.e. a static route without `trailingSlash`) is forwarded to as
- * it is.
+ * A route that is not in `paths` (i.e. a static route, unless a trailing slash is added) is
+ * forwarded to as it is.
  *
  * @param pathname The source of the expression holding the route pattern
  * @param paths The path to forward to, by route pattern
@@ -225,7 +230,7 @@ export const patchForwardedActionPath: CodePatcher = {
       contentFilter: /x-action-forwarded/,
       patchCode: async ({ code, manifests }) => {
         const { routes } = manifests.routesManifest;
-        const paths = getForwardedPaths(routes, manifests.config.trailingSlash);
+        const paths = getForwardedPaths(routes, manifests.config);
         const unreachable = getUnreachablePages(routes, paths);
         if (unreachable.length > 0) {
           const warning = [
