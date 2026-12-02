@@ -8,6 +8,8 @@ import {
   forwardOnceRule,
   getForwardedPathExpression,
   getForwardedPaths,
+  getUnreachablePages,
+  patchForwardedActionPath,
 } from "@opennextjs/aws/build/patch/patches/patchForwardedActionPath.js";
 import { hasRouteParamPlaceholder } from "@opennextjs/aws/core/routing/routeParamPlaceholder.js";
 import { computePatchDiff } from "./util.js";
@@ -209,6 +211,86 @@ describe("getForwardedPaths", () => {
       );
       expect(route?.page).toBe(page);
     }
+  });
+});
+
+describe("getUnreachablePages", () => {
+  test("no page for a regular app", () => {
+    const routesWithSiblings = {
+      static: [{ page: "/items/new", regex: "^/items/new(?:/)?$" }],
+      dynamic: [routes.id, routes.idSub, routes.catchAll],
+    };
+
+    expect(
+      getUnreachablePages(
+        routesWithSiblings,
+        getForwardedPaths(routesWithSiblings),
+      ),
+    ).toEqual([]);
+  });
+
+  test("a catch-all shadowed by its siblings", () => {
+    const shadowed = {
+      static: [],
+      dynamic: [routes.id, routes.idRest, routes.catchAll],
+    };
+
+    expect(getUnreachablePages(shadowed, getForwardedPaths(shadowed))).toEqual([
+      {
+        page: "/docs/[...slug]",
+        path: "/docs/_forwarded-action",
+        routedTo: "/docs/[id]",
+      },
+    ]);
+  });
+
+  test("a static page named after the placeholder", () => {
+    const collision = {
+      static: [
+        {
+          page: "/docs/_forwarded-action",
+          regex: "^/docs/_forwarded\\-action(?:/)?$",
+        },
+      ],
+      dynamic: [routes.id],
+    };
+
+    expect(
+      getUnreachablePages(collision, getForwardedPaths(collision)),
+    ).toEqual([
+      {
+        page: "/docs/[id]",
+        path: "/docs/_forwarded-action",
+        routedTo: "/docs/_forwarded-action",
+      },
+    ]);
+  });
+
+  test("the patch warns once about the unreachable pages", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const manifests = {
+      routesManifest: {
+        routes: {
+          static: [],
+          dynamic: [routes.id, routes.idRest, routes.catchAll],
+        },
+      },
+      config: {},
+    };
+    const [patch] = patchForwardedActionPath.patches;
+
+    for (let i = 0; i < 2; i++) {
+      await patch.patchCode({
+        code: minifiedForward,
+        manifests,
+      } as unknown as Parameters<typeof patch.patchCode>[0]);
+    }
+
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0].join(" ")).toContain(
+      "- /docs/[...slug]: /docs/_forwarded-action is routed to /docs/[id]",
+    );
+    warn.mockRestore();
   });
 });
 
