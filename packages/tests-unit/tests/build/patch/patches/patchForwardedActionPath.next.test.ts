@@ -22,8 +22,9 @@ import {
 import { describe, expect, it } from "vitest";
 import { getInstalledNextPackages } from "./util.js";
 
-// The rule of an app where no route needs more than one placeholder
-const rule = createRule({});
+// The rule of an app with a dynamic route
+const paths = { "/items/[id]": "/items/_forwarded-action" };
+const rule = createRule(paths);
 
 describe.each(getInstalledNextPackages())(
   "patchForwardedActionPath on next@$version",
@@ -59,7 +60,7 @@ describe.each(getInstalledNextPackages())(
         code.replace(match.text(), (url) =>
           url.replace(
             `\${${pathname}}\`)`,
-            () => `\${${getForwardedPathExpression(pathname, {})}}\`)`,
+            () => `\${${getForwardedPathExpression(pathname, paths)}}\`)`,
           ),
         ),
       );

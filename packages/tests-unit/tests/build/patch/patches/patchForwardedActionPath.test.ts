@@ -7,7 +7,7 @@ import {
   createRule,
   forwardOnceRule,
   getForwardedPathExpression,
-  getForwardedPathOverrides,
+  getForwardedPaths,
 } from "@opennextjs/aws/build/patch/patches/patchForwardedActionPath.js";
 import { hasRouteParamPlaceholder } from "@opennextjs/aws/core/routing/routeParamPlaceholder.js";
 import { computePatchDiff } from "./util.js";
@@ -55,9 +55,6 @@ async function getForwardedUrl(
   return fetch.mock.calls[0][0];
 }
 
-// The rule of an app where no route needs more than one placeholder
-const rule = createRule({});
-
 // source: routes-manifest.json of next@16.4.5, in the order of the manifest
 const routes = {
   id: { page: "/docs/[id]", regex: "^/docs/([^/]+?)(?:/)?$" },
@@ -74,51 +71,93 @@ const routes = {
     page: "/docs/[[...slug]]",
     regex: "^/docs(?:/(.+?))?(?:/)?$",
   },
+  itemEdit: {
+    page: "/items/[id]/edit",
+    regex: "^/items/([^/]+?)/edit(?:/)?$",
+  },
+  langItem: {
+    page: "/[lang]/items/[id]",
+    regex: "^/([^/]+?)/items/([^/]+?)(?:/)?$",
+  },
+  bracketedStatic: {
+    page: "/guide[beta]/[id]",
+    regex: "^/guide\\[beta\\]/([^/]+?)(?:/)?$",
+  },
 };
 
-describe("getForwardedPathOverrides", () => {
+// The placeholder, `n` times
+const placeholders = (n: number) =>
+  Array.from({ length: n }, () => "_forwarded-action").join("/");
+
+describe("getForwardedPaths", () => {
   test.each([
+    {
+      name: "dynamic segments",
+      dynamicRoutes: [routes.itemEdit, routes.langItem],
+      paths: {
+        "/items/[id]/edit": "/items/_forwarded-action/edit",
+        "/[lang]/items/[id]": "/_forwarded-action/items/_forwarded-action",
+      },
+    },
+    {
+      name: "a static segment containing brackets",
+      dynamicRoutes: [routes.bracketedStatic],
+      paths: { "/guide[beta]/[id]": "/guide[beta]/_forwarded-action" },
+    },
     {
       name: "a catch-all without sibling",
       dynamicRoutes: [routes.catchAll],
-      overrides: {},
+      paths: { "/docs/[...slug]": `/docs/${placeholders(1)}` },
     },
     {
       name: "a catch-all with a [id] sibling",
       dynamicRoutes: [routes.id, routes.catchAll],
-      overrides: {
-        "/docs/[...slug]": "/docs/_forwarded-action/_forwarded-action",
+      paths: {
+        "/docs/[id]": `/docs/${placeholders(1)}`,
+        "/docs/[...slug]": `/docs/${placeholders(2)}`,
       },
     },
     {
       name: "an optional catch-all with a [id] sibling",
       dynamicRoutes: [routes.id, routes.optionalCatchAll],
-      overrides: {
-        "/docs/[[...slug]]": "/docs/_forwarded-action/_forwarded-action",
+      paths: {
+        "/docs/[id]": `/docs/${placeholders(1)}`,
+        "/docs/[[...slug]]": `/docs/${placeholders(2)}`,
       },
     },
     {
       name: "a catch-all with a [id]/[sub] sibling",
       dynamicRoutes: [routes.idSub, routes.catchAll],
-      overrides: {},
+      paths: {
+        "/docs/[id]/[sub]": `/docs/${placeholders(2)}`,
+        "/docs/[...slug]": `/docs/${placeholders(1)}`,
+      },
     },
     {
       name: "a catch-all with a [id]/[...rest] sibling",
       dynamicRoutes: [routes.idRest, routes.catchAll],
-      overrides: {},
+      paths: {
+        "/docs/[id]/[...rest]": `/docs/${placeholders(2)}`,
+        "/docs/[...slug]": `/docs/${placeholders(1)}`,
+      },
     },
     {
       name: "a catch-all with [id] and [id]/[sub] siblings",
       dynamicRoutes: [routes.id, routes.idSub, routes.catchAll],
-      overrides: {
-        "/docs/[...slug]":
-          "/docs/_forwarded-action/_forwarded-action/_forwarded-action",
+      paths: {
+        "/docs/[id]": `/docs/${placeholders(1)}`,
+        "/docs/[id]/[sub]": `/docs/${placeholders(2)}`,
+        "/docs/[...slug]": `/docs/${placeholders(3)}`,
       },
     },
     {
       name: "a catch-all that no path reaches",
       dynamicRoutes: [routes.id, routes.idRest, routes.catchAll],
-      overrides: {},
+      paths: {
+        "/docs/[id]": `/docs/${placeholders(1)}`,
+        "/docs/[id]/[...rest]": `/docs/${placeholders(2)}`,
+        "/docs/[...slug]": `/docs/${placeholders(1)}`,
+      },
     },
     {
       name: "a catch-all after a dynamic segment",
@@ -129,20 +168,20 @@ describe("getForwardedPathOverrides", () => {
           regex: "^/([^/]+?)/docs/(.+?)(?:/)?$",
         },
       ],
-      overrides: {
-        "/[lang]/docs/[...slug]":
-          "/_forwarded-action/docs/_forwarded-action/_forwarded-action",
+      paths: {
+        "/[lang]/docs/[id]": `/${placeholders(1)}/docs/${placeholders(1)}`,
+        "/[lang]/docs/[...slug]": `/${placeholders(1)}/docs/${placeholders(2)}`,
       },
     },
-  ])("$name", ({ dynamicRoutes, overrides }) => {
-    expect(getForwardedPathOverrides(dynamicRoutes)).toEqual(overrides);
+  ])("$name", ({ dynamicRoutes, paths }) => {
+    expect(getForwardedPaths(dynamicRoutes)).toEqual(paths);
   });
 
-  test("an override is routed to its page", () => {
+  test("a path is routed to its page", () => {
     const dynamicRoutes = [routes.id, routes.idSub, routes.catchAll];
 
     for (const [page, path] of Object.entries(
-      getForwardedPathOverrides(dynamicRoutes),
+      getForwardedPaths(dynamicRoutes),
     )) {
       const route = dynamicRoutes.find(({ regex }) =>
         new RegExp(regex).test(path),
@@ -151,6 +190,16 @@ describe("getForwardedPathOverrides", () => {
     }
   });
 });
+
+// The rule of an app with the routes of the tests
+const rule = createRule(
+  getForwardedPaths([
+    routes.itemEdit,
+    routes.langItem,
+    routes.id,
+    routes.catchAll,
+  ]),
+);
 
 describe("patchForwardedActionPath", () => {
   test("the unpatched runtime forwards to the route pattern, which the routing layer rejects", async () => {
@@ -182,17 +231,17 @@ describe("patchForwardedActionPath", () => {
     {
       name: "a catch-all segment",
       workerPathname: "/docs/[...slug]",
-      path: "/docs/_forwarded-action",
-    },
-    {
-      name: "an optional catch-all segment",
-      workerPathname: "/docs/[[...slug]]",
-      path: "/docs/_forwarded-action",
+      path: "/docs/_forwarded-action/_forwarded-action",
     },
     {
       name: "a static route",
       workerPathname: "/items/new",
       path: "/items/new",
+    },
+    {
+      name: "a static route containing brackets",
+      workerPathname: "/guide[beta]",
+      path: "/guide[beta]",
     },
   ])(
     "the patched runtime forwards $name to $path",
@@ -208,27 +257,27 @@ describe("patchForwardedActionPath", () => {
 
   test.each([
     {
-      name: "a route with an override to the override",
+      name: "a route to its path",
       workerPathname: "/docs/[...slug]",
       path: "/docs/_forwarded-action/_forwarded-action",
     },
     {
-      name: "a route without override to one placeholder per segment",
+      name: "a route without path as it is",
       workerPathname: "/docs/[id]",
-      path: "/docs/_forwarded-action",
+      path: "/docs/[id]",
     },
     {
-      name: "a route containing a `$` to its override",
+      name: "a route containing a `$` to its path",
       workerPathname: "/$PATHNAME/[...slug]",
       path: "/$PATHNAME/_forwarded-action/_forwarded-action",
     },
   ])("the patched runtime forwards $name", async ({ workerPathname, path }) => {
-    const overrides = {
+    const paths = {
       "/docs/[...slug]": "/docs/_forwarded-action/_forwarded-action",
       "/$PATHNAME/[...slug]": "/$PATHNAME/_forwarded-action/_forwarded-action",
     };
     const url = await getForwardedUrl(
-      patchCode(minifiedForward, createRule(overrides)),
+      patchCode(minifiedForward, createRule(paths)),
       { basePath: "/base", workerPathname },
     );
 
@@ -239,7 +288,7 @@ describe("patchForwardedActionPath", () => {
     expect(patchCode(minifiedForward, rule)).toBe(
       minifiedForward.replace(
         "new URL(`${o}${a}${n}`)",
-        `new URL(\`\${o}\${a}\${${getForwardedPathExpression("n", {})}}\`)`,
+        `new URL(\`\${o}\${a}\${${getForwardedPathExpression("n", getForwardedPaths([routes.itemEdit, routes.langItem, routes.id, routes.catchAll]))}}\`)`,
       ),
     );
   });
@@ -257,7 +306,11 @@ describe("patchForwardedActionPath", () => {
 `;
 
     expect(
-      computePatchDiff("action-handler.js", code, rule),
+      computePatchDiff(
+        "action-handler.js",
+        code,
+        createRule({ "/items/[id]": "/items/_forwarded-action" }),
+      ),
     ).toMatchInlineSnapshot(`
       "Index: action-handler.js
       ===================================================================
@@ -269,7 +322,7 @@ describe("patchForwardedActionPath", () => {
            forwardedHeaders.set('x-action-forwarded', '1');
            let origin = process.env.__NEXT_PRIVATE_ORIGIN;
       -    const fetchUrl = new URL(\`\${origin}\${basePath}\${workerPathname}\`);
-      +    const fetchUrl = new URL(\`\${origin}\${basePath}\${({})[workerPathname] ?? workerPathname.replace(/\\[+[^\\]]+\\]+/g, "_forwarded-action")}\`);
+      +    const fetchUrl = new URL(\`\${origin}\${basePath}\${({"/items/[id]":"/items/_forwarded-action"})[workerPathname] ?? workerPathname}\`);
            return fetch(fetchUrl, { method: 'POST', headers: forwardedHeaders });
        }
       "

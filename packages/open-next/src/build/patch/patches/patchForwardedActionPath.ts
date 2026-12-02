@@ -5,31 +5,34 @@ import type { CodePatcher } from "../codePatcher.js";
 
 const PLACEHOLDER = "_forwarded-action";
 
-// A dynamic segment of a route pattern: `[id]`, `[...slug]` or `[[...slug]]`
-const DYNAMIC_SEGMENT_REGEX = /\[+[^\]]+\]+/g;
+// A whole dynamic segment of a route pattern: `/[id]`, `/[...slug]` or `/[[...slug]]`.
+// A static segment containing brackets (i.e. `/guide[beta]`) is kept.
+const DYNAMIC_SEGMENT_REGEX = /\/\[[^/]*\](?=\/|$)/g;
 
 /**
- * The path to forward to, by route pattern, for the routes that are not reached when each of
- * their dynamic segments is replaced by one placeholder.
+ * The path to forward to, by route pattern.
  */
-export type ForwardedPathOverrides = Record<string, string>;
+export type ForwardedPaths = Record<string, string>;
 
 /**
- * Returns the overrides for the catch-all routes shadowed by a dynamic sibling.
+ * Returns the path to forward to for each dynamic route.
+ *
+ * Each dynamic segment is replaced by a placeholder. A static segment of an App Router page can
+ * not start with an underscore (it marks a private folder).
  *
  * `/docs/_forwarded-action` is routed to `/docs/[id]` when that page exists, not to
- * `/docs/[...slug]`. Placeholders are appended to the path until Next routes it to the catch-all.
- * No fixed number works for every app: a `[a]/[b]` or a `[a]/[...rest]` sibling takes the paths
- * with two segments.
+ * `/docs/[...slug]`. Placeholders are appended to the path of a catch-all until it is routed to the
+ * catch-all. No fixed number works for every app: a `[a]/[b]` or a `[a]/[...rest]` sibling takes
+ * the paths with two segments.
  *
- * A route that no path reaches gets no override.
+ * A route that no path reaches gets one placeholder per dynamic segment.
  *
  * @param dynamicRoutes The dynamic routes of the routes manifest, in matching order
- * @returns The path to forward to, for each route that needs more than one placeholder
+ * @returns The path to forward to, for each dynamic route
  */
-export function getForwardedPathOverrides(
+export function getForwardedPaths(
   dynamicRoutes: RouteDefinition[],
-): ForwardedPathOverrides {
+): ForwardedPaths {
   const matchers = dynamicRoutes.map(({ page, regex }) => ({
     page,
     regex: new RegExp(regex),
@@ -44,16 +47,16 @@ export function getForwardedPathOverrides(
   );
 
   return Object.fromEntries(
-    dynamicRoutes.flatMap(({ page }) => {
-      const path = page.replace(DYNAMIC_SEGMENT_REGEX, PLACEHOLDER);
-      if (isRoutedTo(path, page)) {
-        return [];
-      }
-      const override = Array.from(
-        { length: maxDepth + 1 - getDepth(path) },
-        (_, index) => `${path}${`/${PLACEHOLDER}`.repeat(index + 1)}`,
-      ).find((candidate) => isRoutedTo(candidate, page));
-      return override === undefined ? [] : [[page, override]];
+    dynamicRoutes.map(({ page }) => {
+      const path = page.replace(DYNAMIC_SEGMENT_REGEX, `/${PLACEHOLDER}`);
+      const candidates = Array.from(
+        { length: maxDepth + 2 - getDepth(path) },
+        (_, index) => `${path}${`/${PLACEHOLDER}`.repeat(index)}`,
+      );
+      return [
+        page,
+        candidates.find((candidate) => isRoutedTo(candidate, page)) ?? path,
+      ];
     }),
   );
 }
@@ -61,21 +64,19 @@ export function getForwardedPathOverrides(
 /**
  * Returns the source of the expression computing the path to forward to.
  *
- * Each dynamic segment is replaced by one placeholder, unless the route has an override. A static
- * segment of an App Router page can not start with an underscore (it marks a private folder), so
- * no static route matches the path.
+ * A route without a forwarded path (i.e. a static route) is forwarded to as it is.
  *
  * @param pathname The source of the expression holding the route pattern
- * @param overrides The routes that need more than one placeholder
+ * @param paths The path to forward to, by route pattern
  * @returns The source of the expression
  */
 export function getForwardedPathExpression(
   pathname: string,
-  overrides: ForwardedPathOverrides,
+  paths: ForwardedPaths,
 ): string {
   // `$` is escaped so that a route is never read as a meta variable of the rule
-  const overridesSource = JSON.stringify(overrides).replaceAll("$", "\\u0024");
-  return `(${overridesSource})[${pathname}] ?? ${pathname}.replace(${DYNAMIC_SEGMENT_REGEX}, "${PLACEHOLDER}")`;
+  const pathsSource = JSON.stringify(paths).replaceAll("$", "\\u0024");
+  return `(${pathsSource})[${pathname}] ?? ${pathname}`;
 }
 
 /**
@@ -96,11 +97,11 @@ export function getForwardedPathExpression(
  * The pattern only matches plain identifiers: the request following a redirect from an action
  * (`${origin}${url.pathname}${url.search}`) and the patched code do not match.
  *
- * @param overrides The routes that need more than one placeholder
+ * @param paths The path to forward to, by route pattern
  * @returns The ast-grep rule, in yaml format
  */
-export function createRule(overrides: ForwardedPathOverrides): string {
-  const fix = `new URL(\`\${$ORIGIN}\${$BASE_PATH}\${${getForwardedPathExpression("$PATHNAME", overrides)}}\`)`;
+export function createRule(paths: ForwardedPaths): string {
+  const fix = `new URL(\`\${$ORIGIN}\${$BASE_PATH}\${${getForwardedPathExpression("$PATHNAME", paths)}}\`)`;
   return `
 rule:
   pattern: new URL(\`\${$ORIGIN}\${$BASE_PATH}\${$PATHNAME}\`)
@@ -167,7 +168,7 @@ export const patchForwardedActionPath: CodePatcher = {
         patchCode(
           code,
           createRule(
-            getForwardedPathOverrides(manifests.routesManifest.routes.dynamic),
+            getForwardedPaths(manifests.routesManifest.routes.dynamic),
           ),
         ),
     },
