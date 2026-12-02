@@ -15,6 +15,7 @@ import {
 } from "@opennextjs/aws/build/patch/astCodePatcher.js";
 import {
   createRule,
+  forwardOnceRule,
   getForwardedPathExpression,
   patchForwardedActionPath,
 } from "@opennextjs/aws/build/patch/patches/patchForwardedActionPath.js";
@@ -65,5 +66,25 @@ describe.each(getInstalledNextPackages())(
       // The patched code must not match again.
       expect(applyRule(rule, parseCode(patched)).matches).toHaveLength(0);
     });
+
+    it.each(files)(
+      "should guard the forwarding of %s exactly once",
+      (filePath) => {
+        const code = readFileSync(filePath, "utf8");
+        expect(filePath).toMatch(
+          patchForwardedActionPath.patches[1].pathFilter,
+        );
+        expect(
+          applyRule(forwardOnceRule, parseCode(code)).matches,
+        ).toHaveLength(1);
+        // The patched code must not match again.
+        expect(
+          applyRule(
+            forwardOnceRule,
+            parseCode(patchCode(code, forwardOnceRule)),
+          ).matches,
+        ).toHaveLength(0);
+      },
+    );
   },
 );

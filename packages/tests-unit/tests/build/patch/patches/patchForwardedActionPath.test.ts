@@ -5,6 +5,7 @@ import { describe, expect, test, vi } from "vitest";
 import { patchCode } from "@opennextjs/aws/build/patch/astCodePatcher.js";
 import {
   createRule,
+  forwardOnceRule,
   getForwardedPathExpression,
   getForwardedPathOverrides,
 } from "@opennextjs/aws/build/patch/patches/patchForwardedActionPath.js";
@@ -292,5 +293,43 @@ describe("patchForwardedActionPath", () => {
     const patched = patchCode(minifiedForward, rule);
 
     expect(patchCode(patched, rule)).toBe(patched);
+  });
+});
+
+describe("forwardOnceRule", () => {
+  test("does not forward a request that was already forwarded", () => {
+    // source: next@15.5.29 dist/compiled/next-server/app-page.runtime.prod.js (shortened)
+    const code = `async function tq(e,t,r){let g=e.headers["next-action"];if(g){let r=t3(g,m,p);if(r)return{type:"done",result:await t8(e,t,k,r,u.renderOpts.basePath)}}try{return await x()}catch(e){if(f)return{type:"done",result:await tR(e,t,k,u)}}}`;
+
+    expect(patchCode(code, forwardOnceRule)).toBe(
+      code.replace(
+        "if(r)return",
+        'if(r && !e.headers["x-action-forwarded"])return',
+      ),
+    );
+  });
+
+  test("on unminified code", () => {
+    // source: next@15.5.29 dist/server/app-render/action-handler.js (shortened)
+    const code = `if (actionId) {
+    const forwardedWorker = selectWorkerForForwarding(actionId, page, serverActionsManifest);
+    if (forwardedWorker) {
+        return {
+            type: 'done',
+            result: await createForwardedActionResponse(req, res, host, forwardedWorker, ctx.renderOpts.basePath)
+        };
+    }
+}`;
+
+    expect(patchCode(code, forwardOnceRule)).toContain(
+      `if (forwardedWorker && !req.headers["x-action-forwarded"]) {`,
+    );
+  });
+
+  test("does not patch already patched code", () => {
+    const code = `if(r)return{type:"done",result:await t8(e,t,k,r,u.renderOpts.basePath)}`;
+    const patched = patchCode(code, forwardOnceRule);
+
+    expect(patchCode(patched, forwardOnceRule)).toBe(patched);
   });
 });

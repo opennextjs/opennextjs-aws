@@ -122,15 +122,46 @@ fix: ${JSON.stringify(fix)}
 `;
 }
 
+/**
+ * Rule not forwarding a Server Action request that was already forwarded.
+ *
+ * The forwarded request can reach a page that does not bundle the action either (i.e. a misrouted
+ * request, or a middleware rewrite). Next < 16.3 would forward it again, in a loop. Next 16.3 added
+ * the same check (`actionId && !actionWasForwarded`).
+ *
+ * The patch is applied to every Next version on purpose. It is redundant but harmless on Next 16.3+,
+ * and it keeps the rule tested against the real runtime of the latest Next (see the `.next.test`).
+ *
+ * The condition is the target page passed to the forwarding function: `if (worker)` becomes
+ * `if (worker && !req.headers["x-action-forwarded"])`.
+ */
+export const forwardOnceRule = `
+rule:
+  pattern: ($WORKER)
+  inside:
+    kind: if_statement
+    field: condition
+    has:
+      stopBy: end
+      pattern: "await $FORWARD($REQ, $RES, $HOST, $WORKER, $$$ARGS)"
+
+constraints:
+  WORKER: { kind: identifier }
+
+fix: ($WORKER && !$REQ.headers["x-action-forwarded"])
+`;
+
+const runtimePathFilter = getCrossPlatformPathRegex(
+  String.raw`app-page[\w-]*\.runtime\.prod\.js$`,
+  { escape: false },
+);
+
 export const patchForwardedActionPath: CodePatcher = {
   name: "patch-forwarded-action-path",
   patches: [
     {
       // Production servers only load the compiled runtimes, not `app-render/action-handler.js`
-      pathFilter: getCrossPlatformPathRegex(
-        String.raw`app-page[\w-]*\.runtime\.prod\.js$`,
-        { escape: false },
-      ),
+      pathFilter: runtimePathFilter,
       contentFilter: /x-action-forwarded/,
       patchCode: async ({ code, manifests }) =>
         patchCode(
@@ -139,6 +170,11 @@ export const patchForwardedActionPath: CodePatcher = {
             getForwardedPathOverrides(manifests.routesManifest.routes.dynamic),
           ),
         ),
+    },
+    {
+      pathFilter: runtimePathFilter,
+      contentFilter: /x-action-forwarded/,
+      patchCode: async ({ code }) => patchCode(code, forwardOnceRule),
     },
   ],
 };
