@@ -15,7 +15,7 @@ const DYNAMIC_SEGMENT_REGEX = /\/\[[^/]*\](?=\/|$)/g;
 export type ForwardedPaths = Record<string, string>;
 
 /**
- * Returns the path to forward to for each dynamic route.
+ * Returns the path to forward to for each route.
  *
  * Each dynamic segment is replaced by a placeholder. A static segment of an App Router page can
  * not start with an underscore (it marks a private folder).
@@ -27,13 +27,18 @@ export type ForwardedPaths = Record<string, string>;
  *
  * A route that no path reaches gets one placeholder per dynamic segment.
  *
- * @param dynamicRoutes The dynamic routes of the routes manifest, in matching order
- * @returns The path to forward to, for each dynamic route
+ * With `trailingSlash`, a path without a trailing slash would be redirected: the path of every
+ * route, static or dynamic, ends with a slash.
+ *
+ * @param routes The static and dynamic routes of the routes manifest, in matching order
+ * @param trailingSlash Whether `trailingSlash` is set in the Next config
+ * @returns The path to forward to, for each route that is not forwarded to as it is
  */
 export function getForwardedPaths(
-  dynamicRoutes: RouteDefinition[],
+  routes: { static: RouteDefinition[]; dynamic: RouteDefinition[] },
+  trailingSlash = false,
 ): ForwardedPaths {
-  const matchers = dynamicRoutes.map(({ page, regex }) => ({
+  const matchers = routes.dynamic.map(({ page, regex }) => ({
     page,
     regex: new RegExp(regex),
   }));
@@ -43,21 +48,30 @@ export function getForwardedPaths(
   // A path deeper than every route only matches catch-alls, one more segment changes nothing.
   const maxDepth = Math.max(
     0,
-    ...dynamicRoutes.map(({ page }) => getDepth(page)),
+    ...routes.dynamic.map(({ page }) => getDepth(page)),
   );
+  const withTrailingSlash = (path: string) =>
+    trailingSlash && !path.endsWith("/") ? `${path}/` : path;
+
+  const dynamicPaths = routes.dynamic.map(({ page }) => {
+    const path = page.replace(DYNAMIC_SEGMENT_REGEX, `/${PLACEHOLDER}`);
+    const candidates = Array.from(
+      { length: maxDepth + 2 - getDepth(path) },
+      (_, index) => `${path}${`/${PLACEHOLDER}`.repeat(index)}`,
+    );
+    return [
+      page,
+      withTrailingSlash(
+        candidates.find((candidate) => isRoutedTo(candidate, page)) ?? path,
+      ),
+    ];
+  });
+  const staticPaths = trailingSlash
+    ? routes.static.map(({ page }) => [page, withTrailingSlash(page)])
+    : [];
 
   return Object.fromEntries(
-    dynamicRoutes.map(({ page }) => {
-      const path = page.replace(DYNAMIC_SEGMENT_REGEX, `/${PLACEHOLDER}`);
-      const candidates = Array.from(
-        { length: maxDepth + 2 - getDepth(path) },
-        (_, index) => `${path}${`/${PLACEHOLDER}`.repeat(index)}`,
-      );
-      return [
-        page,
-        candidates.find((candidate) => isRoutedTo(candidate, page)) ?? path,
-      ];
-    }),
+    [...staticPaths, ...dynamicPaths].filter(([page, path]) => page !== path),
   );
 }
 
@@ -168,7 +182,10 @@ export const patchForwardedActionPath: CodePatcher = {
         patchCode(
           code,
           createRule(
-            getForwardedPaths(manifests.routesManifest.routes.dynamic),
+            getForwardedPaths(
+              manifests.routesManifest.routes,
+              manifests.config.trailingSlash,
+            ),
           ),
         ),
     },

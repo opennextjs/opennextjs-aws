@@ -174,14 +174,35 @@ describe("getForwardedPaths", () => {
       },
     },
   ])("$name", ({ dynamicRoutes, paths }) => {
-    expect(getForwardedPaths(dynamicRoutes)).toEqual(paths);
+    expect(getForwardedPaths({ static: [], dynamic: dynamicRoutes })).toEqual(
+      paths,
+    );
+  });
+
+  test("with trailingSlash, every path ends with a slash", () => {
+    expect(
+      getForwardedPaths(
+        {
+          static: [
+            { page: "/", regex: "^/(?:/)?$" },
+            { page: "/items/new", regex: "^/items/new(?:/)?$" },
+          ],
+          dynamic: [routes.id, routes.catchAll],
+        },
+        true,
+      ),
+    ).toEqual({
+      "/items/new": "/items/new/",
+      "/docs/[id]": `/docs/${placeholders(1)}/`,
+      "/docs/[...slug]": `/docs/${placeholders(2)}/`,
+    });
   });
 
   test("a path is routed to its page", () => {
     const dynamicRoutes = [routes.id, routes.idSub, routes.catchAll];
 
     for (const [page, path] of Object.entries(
-      getForwardedPaths(dynamicRoutes),
+      getForwardedPaths({ static: [], dynamic: dynamicRoutes }),
     )) {
       const route = dynamicRoutes.find(({ regex }) =>
         new RegExp(regex).test(path),
@@ -192,14 +213,11 @@ describe("getForwardedPaths", () => {
 });
 
 // The rule of an app with the routes of the tests
-const rule = createRule(
-  getForwardedPaths([
-    routes.itemEdit,
-    routes.langItem,
-    routes.id,
-    routes.catchAll,
-  ]),
-);
+const testRoutes = {
+  static: [],
+  dynamic: [routes.itemEdit, routes.langItem, routes.id, routes.catchAll],
+};
+const rule = createRule(getForwardedPaths(testRoutes));
 
 describe("patchForwardedActionPath", () => {
   test("the unpatched runtime forwards to the route pattern, which the routing layer rejects", async () => {
@@ -288,7 +306,7 @@ describe("patchForwardedActionPath", () => {
     expect(patchCode(minifiedForward, rule)).toBe(
       minifiedForward.replace(
         "new URL(`${o}${a}${n}`)",
-        `new URL(\`\${o}\${a}\${${getForwardedPathExpression("n", getForwardedPaths([routes.itemEdit, routes.langItem, routes.id, routes.catchAll]))}}\`)`,
+        `new URL(\`\${o}\${a}\${${getForwardedPathExpression("n", getForwardedPaths(testRoutes))}}\`)`,
       ),
     );
   });
