@@ -44,24 +44,50 @@ test.describe("Server Actions without JavaScript", () => {
 });
 
 // A Server Action posted to a page that does not bundle it is forwarded by Next to the page that does.
-// The forwarded request targets a dynamic route (`/server-actions/forwarded/[id]/edit`).
-test("Server Action forwarded to a dynamic route", async ({ page }) => {
-  await page.goto("/server-actions/forwarded/1/edit");
-  await page.getByRole("textbox", { name: "Draft" }).fill("hello");
+// The forwarded request targets the route pattern of that page (i.e. `/server-actions/forwarded/[id]/edit`).
+for (const { name, editPath, backPath, heading, saved } of [
+  {
+    name: "a dynamic route",
+    editPath: "/server-actions/forwarded/1/edit",
+    backPath: "/server-actions/forwarded/1",
+    heading: "Item 1",
+    saved: "Saved draft of item 1: hello",
+  },
+  {
+    // `/server-actions/forwarded/catch-all/[id]` takes the paths with one segment
+    name: "a catch-all route with a dynamic sibling",
+    editPath: "/server-actions/forwarded/catch-all/1/edit",
+    backPath: "/server-actions/forwarded/catch-all/1",
+    heading: "Doc 1",
+    saved: "Saved draft of doc 1/edit: hello",
+  },
+  {
+    // `dynamicParams = false`, the forwarded path is not prerendered
+    name: "a route serving only prerendered params",
+    editPath: "/server-actions/forwarded/static/1/edit",
+    backPath: "/server-actions/forwarded/1",
+    heading: "Item 1",
+    saved: "Saved draft of static item 1: hello",
+  },
+]) {
+  test(`Server Action forwarded to ${name}`, async ({ page }) => {
+    await page.goto(editPath);
+    await page.getByRole("textbox", { name: "Draft" }).fill("hello");
 
-  // The editor saves the draft when it unmounts, the action is posted to the item page.
-  const responsePromise = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      response.request().headers()["next-action"] !== undefined,
-  );
-  await page.getByRole("link", { name: "Back to item" }).click();
-  await page.waitForURL("/server-actions/forwarded/1");
-  await expect(page.getByRole("heading", { name: "Item 1" })).toBeVisible();
+    // The editor saves the draft when it unmounts, the action is posted to the next page.
+    const responsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.request().headers()["next-action"] !== undefined,
+    );
+    await page.getByRole("link", { name: "Back" }).click();
+    await page.waitForURL(backPath);
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
 
-  const response = await responsePromise;
-  expect(new URL(response.url()).pathname).toBe("/server-actions/forwarded/1");
-  expect(response.status()).toBe(200);
-  expect(response.headers()["content-type"]).toContain("text/x-component");
-  expect(await response.text()).toContain("Saved draft of item 1: hello");
-});
+    const response = await responsePromise;
+    expect(new URL(response.url()).pathname).toBe(backPath);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-type"]).toContain("text/x-component");
+    expect(await response.text()).toContain(saved);
+  });
+}

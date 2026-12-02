@@ -1,4 +1,5 @@
-import Editor from "./editor";
+import { saveDraft } from "../../actions";
+import Editor from "../../editor";
 
 export default async function Page({
   params,
@@ -9,7 +10,11 @@ export default async function Page({
   return (
     <div>
       <h1>Edit item {id}</h1>
-      <Editor id={id} />
+      <Editor
+        id={id}
+        href={`/server-actions/forwarded/${id}`}
+        save={saveDraft}
+      />
     </div>
   );
 }

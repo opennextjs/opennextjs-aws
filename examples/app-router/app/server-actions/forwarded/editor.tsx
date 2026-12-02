@@ -2,9 +2,16 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import { saveDraft } from "../../actions";
-
-export default function Editor({ id }: { id: string }) {
+export default function Editor({
+  id,
+  href,
+  save,
+}: {
+  id: string;
+  // The page to navigate to, it does not bundle `save`
+  href: string;
+  save: (id: string, draft: string) => Promise<string>;
+}) {
   const draft = useRef("");
   // Enabled once hydrated, so that the draft is tracked and the link navigates on the client.
   const [hydrated, setHydrated] = useState(false);
@@ -15,9 +22,9 @@ export default function Editor({ id }: { id: string }) {
   // to the new page, which does not bundle it.
   useEffect(() => {
     return () => {
-      saveDraft(id, draft.current);
+      save(id, draft.current);
     };
-  }, [id]);
+  }, [id, save]);
 
   return (
     <div>
@@ -28,7 +35,7 @@ export default function Editor({ id }: { id: string }) {
           draft.current = e.target.value;
         }}
       />
-      <Link href={`/server-actions/forwarded/${id}`}>Back to item</Link>
+      <Link href={href}>Back</Link>
     </div>
   );
 }
