@@ -757,10 +757,30 @@ export function fixDataPage(
 }
 
 /**
+ * Returns whether a request is a possible Server Action, as Next.js `getIsPossibleServerAction`.
+ *
+ * @param event The request
+ * @returns Whether the request is a `POST` with a Server Action id, a form or a multipart body
+ */
+function isPossibleServerAction({ method, headers }: InternalEvent): boolean {
+  const contentType = headers["content-type"];
+  return (
+    method === "POST" &&
+    (headers["next-action"] !== undefined ||
+      contentType === "application/x-www-form-urlencoded" ||
+      contentType?.startsWith("multipart/form-data") === true)
+  );
+}
+
+/**
  * Rewrites the event to `/404` for paths that `fallback: false` routes do not pregenerate.
  *
  * A path is pregenerated when its decoded form is a key of the prerender manifest routes.
  * The rewrite only applies when no other static or dynamic route can serve the path.
+ *
+ * As in Next.js, a possible Server Action to an App Router page is not rewritten: the action runs
+ * on a path that is not pregenerated (i.e. a forwarded Server Action), Next.js renders the 404 page
+ * otherwise.
  *
  * @param internalEvent The incoming event
  * @param prerenderManifest The prerender manifest
@@ -799,8 +819,13 @@ export function handleFallbackFalse(
   const prerenderedFallbackRoutesName = prerenderedFallbackRoutes.map(
     ([name]) => name,
   );
-  const matchedDynamicRoute = dynamicRouteMatcher(localizedPath).filter(
+  const matchedRoutes = dynamicRouteMatcher(localizedPath);
+  const matchedDynamicRoute = matchedRoutes.filter(
     ({ route }) => !prerenderedFallbackRoutesName.includes(route),
+  );
+  const isAppFallbackRoute = matchedRoutes.some(
+    ({ route, type }) =>
+      type === "app" && prerenderedFallbackRoutesName.includes(route),
   );
 
   let isPregenerated = false;
@@ -814,7 +839,8 @@ export function handleFallbackFalse(
     routeFallback &&
     !isPregenerated &&
     matchedStaticRoute.length === 0 &&
-    matchedDynamicRoute.length === 0
+    matchedDynamicRoute.length === 0 &&
+    !(isAppFallbackRoute && isPossibleServerAction(internalEvent))
   ) {
     return {
       event: {

@@ -1969,6 +1969,75 @@ describe("handleFallbackFalse", () => {
     expect(response.isISR).toBe(false);
   });
 
+  describe("possible Server Actions", () => {
+    // `/catchAll/[...slug]` is an App Router page, `/page/catchAll/[...slug]` a Pages Router page
+    const fallbackFalseManifest = {
+      routes: {},
+      dynamicRoutes: {
+        "/catchAll/[...slug]": {
+          routeRegex: "^/catchAll/(.+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/catchAll/(.+?)\\.rsc$",
+        },
+        "/page/catchAll/[...slug]": {
+          routeRegex: "^/page/catchAll/(.+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/_next/data/BUILD_ID/page/catchAll/(.+?)\\.json$",
+        },
+      },
+      preview: { previewModeId: "id" },
+    } satisfies PrerenderManifest;
+
+    it.each([
+      ["a Server Action", { "next-action": "abc" }],
+      ["a form", { "content-type": "application/x-www-form-urlencoded" }],
+      [
+        "a multipart form",
+        { "content-type": "multipart/form-data; boundary=----x" },
+      ],
+    ])(
+      "should not 404 %s posted to an App Router page that is not prerendered",
+      (_, headers) => {
+        const event = createEvent({
+          url: "https://on/catchAll/missing",
+          method: "POST",
+          headers,
+        });
+
+        const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+        expect(response.event).toBe(event);
+      },
+    );
+
+    it.each([
+      [
+        "a POST that is not a Server Action",
+        "/catchAll/missing",
+        "POST",
+        { "content-type": "text/plain" },
+      ],
+      [
+        "a GET with a Server Action id",
+        "/catchAll/missing",
+        "GET",
+        { "next-action": "abc" },
+      ],
+      [
+        "a Server Action to a Pages Router page",
+        "/page/catchAll/missing",
+        "POST",
+        { "next-action": "abc" },
+      ],
+    ])("should 404 %s that is not prerendered", (_, path, method, headers) => {
+      const event = createEvent({ url: `https://on${path}`, method, headers });
+
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+      expect(response.event.rawPath).toBe("/404");
+    });
+  });
+
   it("should serve an encoded prerendered route with a trailing slash", () => {
     NextConfig.trailingSlash = true;
     const event = createEvent({
