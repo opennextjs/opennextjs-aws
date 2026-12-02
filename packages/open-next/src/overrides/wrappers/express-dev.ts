@@ -43,9 +43,9 @@ const wrapper: WrapperHandler = async (handler, converter) => {
 
   app.all("*paths", async (req, res) => {
     if (req.protocol === "http" && req.hostname === "localhost") {
-      // This is used internally by Next.js during redirects in server actions. We need to set it to the origin of the request.
-      // `req.host` includes the port, unlike `req.hostname`.
-      process.env.__NEXT_PRIVATE_ORIGIN = `${req.protocol}://${req.host}`;
+      // This is used internally by Next.js to send requests to its own origin (i.e. a forwarded Server Action).
+      // The port is the one of the server, the `Host` header is not trusted (`localhost:@example.com` passes the check).
+      process.env.__NEXT_PRIVATE_ORIGIN = `http://localhost:${req.socket.localPort}`;
       // This is to make `next-auth` and other libraries that rely on this header to work locally out of the box.
       req.headers["x-forwarded-proto"] = req.protocol;
     }
