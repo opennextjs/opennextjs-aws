@@ -126,8 +126,9 @@ export const patchForwardedActionPath: CodePatcher = {
   name: "patch-forwarded-action-path",
   patches: [
     {
+      // Production servers only load the compiled runtimes, not `app-render/action-handler.js`
       pathFilter: getCrossPlatformPathRegex(
-        String.raw`(server/app-render/action-handler\.js|app-page[\w-]*\.runtime\.prod\.js)$`,
+        String.raw`app-page[\w-]*\.runtime\.prod\.js$`,
         { escape: false },
       ),
       contentFilter: /x-action-forwarded/,
