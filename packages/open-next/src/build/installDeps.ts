@@ -7,15 +7,24 @@ import type { InstallOptions } from "types/open-next";
 
 import logger from "../logger.js";
 
+/**
+ * Installs the configured packages into `outputDir/node_modules`.
+ *
+ * The packages are installed in a temp directory for the target os/cpu/libc and then copied over.
+ * Failures do not throw: they are logged as errors, the bundle is then missing the dependencies.
+ *
+ * @param outputDir Directory of the function bundle to install the dependencies into.
+ * @param installOptions Install options, nothing is installed when `undefined`.
+ */
 export function installDependencies(
   outputDir: string,
   installOptions?: InstallOptions,
 ) {
+  if (!installOptions) {
+    return;
+  }
+  const name = path.basename(outputDir);
   try {
-    if (!installOptions) {
-      return;
-    }
-    const name = outputDir.split("/").pop();
     // First we create a tempDir
     const tempInstallDir = fs.mkdtempSync(
       path.join(os.tmpdir(), `open-next-install-${name}`),
@@ -85,6 +94,8 @@ export function installDependencies(
     logger.info(`Dependencies installed for ${name}`);
   } catch (e: any) {
     logger.error(e.toString());
-    logger.error("Could not install dependencies");
+    logger.error(
+      `Could not install ${installOptions.packages.join(", ")} for ${name}, the function may fail at runtime`,
+    );
   }
 }

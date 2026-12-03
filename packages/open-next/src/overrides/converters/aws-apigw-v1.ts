@@ -4,22 +4,27 @@ import type { Converter } from "types/overrides";
 import { fromReadableStream } from "utils/stream";
 
 import { debug } from "../../adapters/logger";
-import { extractHostFromHeaders, removeUndefinedFromQuery } from "./utils";
+import {
+  extractHostFromHeaders,
+  parseCookies,
+  removeUndefinedFromQuery,
+} from "./utils";
 
 function normalizeAPIGatewayProxyEventHeaders(
   event: APIGatewayProxyEvent,
 ): Record<string, string> {
-  event.multiValueHeaders;
   const headers: Record<string, string> = {};
 
   for (const [key, values] of Object.entries(event.multiValueHeaders || {})) {
     if (values) {
-      headers[key.toLowerCase()] = values.join(",");
+      const lowerKey = key.toLowerCase();
+      headers[lowerKey] = values.join(lowerKey === "cookie" ? "; " : ",");
     }
   }
   for (const [key, value] of Object.entries(event.headers || {})) {
-    if (value) {
-      headers[key.toLowerCase()] = value;
+    const lowerKey = key.toLowerCase();
+    if (value && !(lowerKey === "cookie" && headers.cookie)) {
+      headers[lowerKey] = value;
     }
   }
   return headers;
@@ -87,15 +92,7 @@ async function convertFromAPIGatewayProxyEvent(
     query: removeUndefinedFromQuery(
       normalizeAPIGatewayProxyEventMultiValueQueryStringParameters(event),
     ),
-    cookies:
-      event.multiValueHeaders?.cookie?.reduce(
-        (acc, cur) => {
-          const [key, value] = cur.split("=");
-          acc[key] = value;
-          return acc;
-        },
-        {} as Record<string, string>,
-      ) ?? {},
+    cookies: parseCookies(headers.cookie),
   };
 }
 
