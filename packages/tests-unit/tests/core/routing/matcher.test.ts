@@ -25,6 +25,7 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
     "/api/app/route": "/api/app",
     "/app/page": "/app",
     "/catchAll/[...slug]/page": "/catchAll/[...slug]",
+    "/page/[...all]/page": "/page/[...all]",
   },
   RoutesManifest: {
     version: 3,
@@ -51,6 +52,14 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
             nxtPslug: "nxtPslug",
           },
           namedRegex: "^/page/catchAll/(?<nxtPslug>.+?)(?:/)?$",
+        },
+        {
+          page: "/page/[...all]",
+          regex: "^/page/(.+?)(?:/)?$",
+          routeKeys: {
+            nxtPall: "nxtPall",
+          },
+          namedRegex: "^/page/(?<nxtPall>.+?)(?:/)?$",
         },
       ],
       static: [
@@ -1970,7 +1979,8 @@ describe("handleFallbackFalse", () => {
   });
 
   describe("possible Server Actions", () => {
-    // `/catchAll/[...slug]` is an App Router page, `/page/catchAll/[...slug]` a Pages Router page
+    // `/catchAll/[...slug]` and `/page/[...all]` are App Router pages, `/page/catchAll/[...slug]` a
+    // Pages Router page that takes precedence over `/page/[...all]`
     const fallbackFalseManifest = {
       routes: {},
       dynamicRoutes: {
@@ -1983,6 +1993,11 @@ describe("handleFallbackFalse", () => {
           routeRegex: "^/page/catchAll/(.+?)(?:/)?$",
           fallback: false,
           dataRouteRegex: "^/_next/data/BUILD_ID/page/catchAll/(.+?)\\.json$",
+        },
+        "/page/[...all]": {
+          routeRegex: "^/page/(.+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/page/(.+?)\\.rsc$",
         },
       },
       preview: { previewModeId: "id" },
@@ -2024,7 +2039,7 @@ describe("handleFallbackFalse", () => {
         { "next-action": "abc" },
       ],
       [
-        "a Server Action to a Pages Router page",
+        "a Server Action to a Pages Router page before an App Router catch-all",
         "/page/catchAll/missing",
         "POST",
         { "next-action": "abc" },

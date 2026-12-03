@@ -827,10 +827,11 @@ export function handleFallbackFalse(
   const matchedDynamicRoute = matchedRoutes.filter(
     ({ route }) => !prerenderedFallbackRoutesName.includes(route),
   );
-  const isAppFallbackRoute = matchedRoutes.some(
-    ({ route, type }) =>
-      type === "app" && prerenderedFallbackRoutesName.includes(route),
-  );
+  // The first match serves the path, the routes are in routing order
+  const [routedTo] = matchedRoutes;
+  const isAppFallbackRoute =
+    routedTo?.type === "app" &&
+    prerenderedFallbackRoutesName.includes(routedTo.route);
 
   let isPregenerated = false;
   try {
