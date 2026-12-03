@@ -112,4 +112,17 @@ describe("handleFallbackFalse with a basePath", () => {
     expect(response.event).toBe(event);
     expect(response.isISR).toBe(false);
   });
+
+  it.each([
+    ["a prerendered path", "/docs/a"],
+    ["a missing fallback path", "/docs/missing"],
+    ["a path sharing only the basePath prefix", "/base-other/docs/a"],
+  ])("should ignore %s outside basePath", (_, path) => {
+    const event = createEvent(path);
+
+    const response = handleFallbackFalse(event, prerenderManifest);
+
+    expect(response.event).toBe(event);
+    expect(response.isISR).toBe(false);
+  });
 });

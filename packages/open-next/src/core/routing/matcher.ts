@@ -812,9 +812,14 @@ export function handleFallbackFalse(
   prerenderManifest?: PrerenderManifest,
 ): { event: InternalEvent; isISR: boolean } {
   // The prerender manifest has no basePath, the route matchers expect it
+  const basePath = NextConfig.basePath ?? "";
   const path = removeBasePath(internalEvent.rawPath);
-  const basePath =
-    path === internalEvent.rawPath ? "" : (NextConfig.basePath ?? "");
+  if (basePath && path === internalEvent.rawPath) {
+    return {
+      event: internalEvent,
+      isISR: false,
+    };
+  }
   const { dynamicRoutes = {}, routes = {} } = prerenderManifest ?? {};
   const prerenderedFallbackRoutes = Object.entries(dynamicRoutes).filter(
     ([, { fallback }]) => fallback === false,
