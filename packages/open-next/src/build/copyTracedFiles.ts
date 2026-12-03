@@ -16,6 +16,7 @@ import {
 import path from "node:path";
 
 import {
+  loadAppPathRoutesManifest,
   loadAppPathsManifest,
   loadBuildId,
   loadConfig,
@@ -108,6 +109,7 @@ export function getManifests(nextDir: string) {
     prerenderManifest: loadPrerenderManifest(nextDir),
     pagesManifest: loadPagesManifest(nextDir),
     appPathsManifest: loadAppPathsManifest(nextDir),
+    appPathRoutesManifest: loadAppPathRoutesManifest(nextDir),
     middlewareManifest: loadMiddlewareManifest(nextDir),
     functionsConfigManifest: loadFunctionsConfigManifest(nextDir),
     routesManifest: loadRoutesManifest(nextDir),

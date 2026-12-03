@@ -37,10 +37,25 @@ function createPageMatcher(
 }
 
 /**
- * Returns the path to forward to for each route.
+ * Returns the App Router pages, the only pages a Server Action can be forwarded to.
  *
- * Each dynamic segment is replaced by a placeholder. A static segment of an App Router page can
- * not start with an underscore (it marks a private folder).
+ * @param appPathRoutesManifest The app path routes manifest, the route of each app path
+ * @returns The routes of the pages, not of the route handlers
+ */
+export function getAppPages(
+  appPathRoutesManifest: Record<string, string>,
+): Set<string> {
+  return new Set(
+    Object.entries(appPathRoutesManifest)
+      .filter(([appPath]) => appPath.endsWith("/page"))
+      .map(([, route]) => route),
+  );
+}
+
+/**
+ * Returns the path to forward to for each App Router page.
+ *
+ * Each dynamic segment is replaced by a placeholder.
  *
  * `/docs/_forwarded-action` is routed to `/docs/[id]` when that page exists, not to
  * `/docs/[...slug]`. Placeholders are appended to the path of a catch-all until it is routed to the
@@ -55,11 +70,13 @@ function createPageMatcher(
  * the redirect: the slashes are left to the app (i.e. its middleware), as in Next.
  *
  * @param routes The static and dynamic routes of the routes manifest, in matching order
+ * @param appPages The App Router pages, see `getAppPages`
  * @param config The Next config
- * @returns The path to forward to, for each route that is not forwarded to as it is
+ * @returns The path to forward to, for each page that is not forwarded to as it is
  */
 export function getForwardedPaths(
   routes: Routes,
+  appPages: Set<string>,
   {
     trailingSlash,
     skipTrailingSlashRedirect,
@@ -76,7 +93,9 @@ export function getForwardedPaths(
   const withTrailingSlash = (path: string) =>
     addTrailingSlash && !path.endsWith("/") ? `${path}/` : path;
 
-  const dynamicPaths = routes.dynamic.map(({ page }) => {
+  const isAppPage = ({ page }: RouteDefinition) => appPages.has(page);
+
+  const dynamicPaths = routes.dynamic.filter(isAppPage).map(({ page }) => {
     const path = page.replace(
       DYNAMIC_SEGMENT_REGEX,
       `/${FORWARDED_ACTION_PLACEHOLDER}`,
@@ -93,10 +112,9 @@ export function getForwardedPaths(
       ),
     ];
   });
-  const staticPaths = routes.static.map(({ page }) => [
-    page,
-    withTrailingSlash(page),
-  ]);
+  const staticPaths = routes.static
+    .filter(isAppPage)
+    .map(({ page }) => [page, withTrailingSlash(page)]);
 
   return Object.fromEntries(
     [...staticPaths, ...dynamicPaths].filter(([page, path]) => page !== path),
@@ -104,7 +122,7 @@ export function getForwardedPaths(
 }
 
 /**
- * Returns the dynamic pages whose forwarded path is routed to another page.
+ * Returns the pages whose forwarded path is routed to another page.
  *
  * A Server Action forwarded to such a page does not run.
  *
@@ -117,15 +135,14 @@ export function getUnreachablePages(
   paths: ForwardedPaths,
 ): { page: string; path: string; routedTo?: string }[] {
   const getPage = createPageMatcher(routes);
-  return routes.dynamic.flatMap(({ page }) => {
-    const path = paths[page] ?? page;
+  return Object.entries(paths).flatMap(([page, path]) => {
     const routedTo = getPage(path);
     return routedTo === page ? [] : [{ page, path, routedTo }];
   });
 }
 
-// Warnings already logged, the patch is applied to several files
-const loggedWarnings = new Set<string>();
+// The manifests of the builds already warned about, the patch is applied to several files
+const warnedManifests = new WeakSet<object>();
 
 /**
  * Returns the source of the expression computing the path to forward to.
@@ -233,9 +250,14 @@ export const patchForwardedActionPath: CodePatcher = {
       contentFilter: /x-action-forwarded/,
       patchCode: async ({ code, manifests }) => {
         const { routes } = manifests.routesManifest;
-        const paths = getForwardedPaths(routes, manifests.config);
+        const paths = getForwardedPaths(
+          routes,
+          getAppPages(manifests.appPathRoutesManifest),
+          manifests.config,
+        );
         const unreachable = getUnreachablePages(routes, paths);
-        if (unreachable.length > 0) {
+        if (unreachable.length > 0 && !warnedManifests.has(manifests)) {
+          warnedManifests.add(manifests);
           const warning = [
             "No path is routed to these pages, a Server Action forwarded to them will not run:",
             ...unreachable.map(
@@ -243,10 +265,7 @@ export const patchForwardedActionPath: CodePatcher = {
                 `- ${page}: ${path} is routed to ${routedTo ?? "no page"}`,
             ),
           ].join("\n");
-          if (!loggedWarnings.has(warning)) {
-            loggedWarnings.add(warning);
-            logger.warn(warning);
-          }
+          logger.warn(warning);
         }
         return patchCode(patchCode(code, createRule(paths)), forwardOnceRule);
       },

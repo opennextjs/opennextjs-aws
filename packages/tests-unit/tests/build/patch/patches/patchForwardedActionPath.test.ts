@@ -6,6 +6,7 @@ import { patchCode } from "@opennextjs/aws/build/patch/astCodePatcher.js";
 import {
   createRule,
   forwardOnceRule,
+  getAppPages,
   getForwardedPathExpression,
   getForwardedPaths,
   getUnreachablePages,
@@ -88,9 +89,27 @@ const routes = {
   },
 };
 
+type Routes = Parameters<typeof getForwardedPaths>[0];
+
+// The pages of an app where every route is an App Router page
+const allPages = ({ static: staticRoutes, dynamic }: Routes) =>
+  new Set([...staticRoutes, ...dynamic].map(({ page }) => page));
+
 // The placeholder, `n` times
 const placeholders = (n: number) =>
   Array.from({ length: n }, () => "_forwarded-action").join("/");
+
+describe("getAppPages", () => {
+  test("the pages, not the route handlers", () => {
+    expect(
+      getAppPages({
+        "/page": "/",
+        "/(shop)/items/[id]/page": "/items/[id]",
+        "/api/items/route": "/api/items",
+      }),
+    ).toEqual(new Set(["/", "/items/[id]"]));
+  });
+});
 
 describe("getForwardedPaths", () => {
   test.each([
@@ -177,23 +196,34 @@ describe("getForwardedPaths", () => {
       },
     },
   ])("$name", ({ dynamicRoutes, paths }) => {
-    expect(getForwardedPaths({ static: [], dynamic: dynamicRoutes })).toEqual(
-      paths,
-    );
+    const appRoutes = { static: [], dynamic: dynamicRoutes };
+
+    expect(getForwardedPaths(appRoutes, allPages(appRoutes))).toEqual(paths);
+  });
+
+  test("only for App Router pages, the other routes are still matched", () => {
+    // `/docs/[id]` is a Pages Router page
+    expect(
+      getForwardedPaths(
+        { static: [], dynamic: [routes.id, routes.catchAll] },
+        new Set(["/docs/[...slug]"]),
+      ),
+    ).toEqual({ "/docs/[...slug]": `/docs/${placeholders(2)}` });
   });
 
   test("with trailingSlash, every path ends with a slash", () => {
+    const appRoutes = {
+      static: [
+        { page: "/", regex: "^/(?:/)?$" },
+        { page: "/items/new", regex: "^/items/new(?:/)?$" },
+      ],
+      dynamic: [routes.id, routes.catchAll],
+    };
+
     expect(
-      getForwardedPaths(
-        {
-          static: [
-            { page: "/", regex: "^/(?:/)?$" },
-            { page: "/items/new", regex: "^/items/new(?:/)?$" },
-          ],
-          dynamic: [routes.id, routes.catchAll],
-        },
-        { trailingSlash: true },
-      ),
+      getForwardedPaths(appRoutes, allPages(appRoutes), {
+        trailingSlash: true,
+      }),
     ).toEqual({
       "/items/new": "/items/new/",
       "/docs/[id]": `/docs/${placeholders(1)}/`,
@@ -202,14 +232,16 @@ describe("getForwardedPaths", () => {
   });
 
   test("with trailingSlash and skipTrailingSlashRedirect, no slash is added", () => {
+    const appRoutes = {
+      static: [{ page: "/items/new", regex: "^/items/new(?:/)?$" }],
+      dynamic: [routes.id],
+    };
+
     expect(
-      getForwardedPaths(
-        {
-          static: [{ page: "/items/new", regex: "^/items/new(?:/)?$" }],
-          dynamic: [routes.id],
-        },
-        { trailingSlash: true, skipTrailingSlashRedirect: true },
-      ),
+      getForwardedPaths(appRoutes, allPages(appRoutes), {
+        trailingSlash: true,
+        skipTrailingSlashRedirect: true,
+      }),
     ).toEqual({ "/docs/[id]": `/docs/${placeholders(1)}` });
   });
 });
@@ -224,7 +256,7 @@ describe("getUnreachablePages", () => {
     expect(
       getUnreachablePages(
         routesWithSiblings,
-        getForwardedPaths(routesWithSiblings),
+        getForwardedPaths(routesWithSiblings, allPages(routesWithSiblings)),
       ),
     ).toEqual([]);
   });
@@ -235,7 +267,12 @@ describe("getUnreachablePages", () => {
       dynamic: [routes.id, routes.idRest, routes.catchAll],
     };
 
-    expect(getUnreachablePages(shadowed, getForwardedPaths(shadowed))).toEqual([
+    expect(
+      getUnreachablePages(
+        shadowed,
+        getForwardedPaths(shadowed, allPages(shadowed)),
+      ),
+    ).toEqual([
       {
         page: "/docs/[...slug]",
         path: "/docs/_forwarded-action",
@@ -256,7 +293,10 @@ describe("getUnreachablePages", () => {
     };
 
     expect(
-      getUnreachablePages(collision, getForwardedPaths(collision)),
+      getUnreachablePages(
+        collision,
+        getForwardedPaths(collision, allPages(collision)),
+      ),
     ).toEqual([
       {
         page: "/docs/[id]",
@@ -266,30 +306,56 @@ describe("getUnreachablePages", () => {
     ]);
   });
 
-  test("the patch warns once about the unreachable pages", async () => {
+  test("no page for a catch-all of the Pages Router", () => {
+    const shadowed = {
+      static: [],
+      dynamic: [routes.id, routes.idRest, routes.catchAll],
+    };
+    const appPages = new Set(["/docs/[id]", "/docs/[id]/[...rest]"]);
+
+    expect(
+      getUnreachablePages(shadowed, getForwardedPaths(shadowed, appPages)),
+    ).toEqual([]);
+  });
+
+  test("the patch warns once per build about the unreachable pages", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const manifests = {
+    // The manifests of a build
+    const getManifests = () => ({
       routesManifest: {
         routes: {
           static: [],
           dynamic: [routes.id, routes.idRest, routes.catchAll],
         },
       },
+      appPathRoutesManifest: {
+        "/docs/[id]/page": "/docs/[id]",
+        "/docs/[id]/[...rest]/page": "/docs/[id]/[...rest]",
+        "/docs/[...slug]/page": "/docs/[...slug]",
+      },
       config: {},
-    };
+    });
     const [patch] = patchForwardedActionPath.patches;
-
-    for (let i = 0; i < 2; i++) {
-      await patch.patchCode({
+    const applyPatch = (manifests: ReturnType<typeof getManifests>) =>
+      patch.patchCode({
         code: minifiedForward,
         manifests,
       } as unknown as Parameters<typeof patch.patchCode>[0]);
-    }
+
+    // The patch is applied to several files of a build
+    const manifests = getManifests();
+    await applyPatch(manifests);
+    await applyPatch(manifests);
 
     expect(warn).toHaveBeenCalledOnce();
     expect(warn.mock.calls[0].join(" ")).toContain(
       "- /docs/[...slug]: /docs/_forwarded-action is routed to /docs/[id]",
     );
+
+    // Another build
+    await applyPatch(getManifests());
+
+    expect(warn).toHaveBeenCalledTimes(2);
     warn.mockRestore();
   });
 });
