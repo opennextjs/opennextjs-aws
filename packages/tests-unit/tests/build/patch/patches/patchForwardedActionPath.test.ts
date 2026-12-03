@@ -234,6 +234,25 @@ describe("getForwardedPaths", () => {
     ).toEqual({ "/docs/[...slug]": `/docs/${placeholders(2)}` });
   });
 
+  test("a catch-all shadowed by a deeper static route", () => {
+    const appRoutes = {
+      static: [
+        {
+          page: `/docs/${placeholders(2)}`,
+          regex: "^/docs/_forwarded\\-action/_forwarded\\-action(?:/)?$",
+        },
+      ],
+      dynamic: [routes.id, routes.catchAll],
+    };
+
+    expect(
+      getForwardedPaths(appRoutes, new Set(["/docs/[id]", "/docs/[...slug]"])),
+    ).toEqual({
+      "/docs/[id]": `/docs/${placeholders(1)}`,
+      "/docs/[...slug]": `/docs/${placeholders(3)}`,
+    });
+  });
+
   test("with trailingSlash, every path ends with a slash", () => {
     const appRoutes = {
       static: [

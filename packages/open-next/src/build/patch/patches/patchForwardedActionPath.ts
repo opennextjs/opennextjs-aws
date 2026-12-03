@@ -98,7 +98,7 @@ export function getForwardedPaths(
   // A path deeper than every route only matches catch-alls, one more segment changes nothing.
   const maxDepth = Math.max(
     0,
-    ...routes.dynamic.map(({ page }) => getDepth(page)),
+    ...[...routes.static, ...routes.dynamic].map(({ page }) => getDepth(page)),
   );
   const withTrailingSlash = (path: string) =>
     addTrailingSlash && !path.endsWith("/") ? `${path}/` : path;
