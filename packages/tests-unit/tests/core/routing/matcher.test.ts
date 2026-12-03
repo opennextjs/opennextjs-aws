@@ -54,6 +54,14 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
           namedRegex: "^/page/catchAll/(?<nxtPslug>.+?)(?:/)?$",
         },
         {
+          page: "/page/[slug]",
+          regex: "^/page/([^/]+?)(?:/)?$",
+          routeKeys: {
+            nxtPslug: "nxtPslug",
+          },
+          namedRegex: "^/page/(?<nxtPslug>[^/]+?)(?:/)?$",
+        },
+        {
           page: "/page/[...all]",
           regex: "^/page/(.+?)(?:/)?$",
           routeKeys: {
@@ -1978,9 +1986,9 @@ describe("handleFallbackFalse", () => {
     expect(response.isISR).toBe(false);
   });
 
-  describe("possible Server Actions", () => {
-    // `/catchAll/[...slug]` and `/page/[...all]` are App Router pages, `/page/catchAll/[...slug]` a
-    // Pages Router page that takes precedence over `/page/[...all]`
+  describe("forwarded Server Actions", () => {
+    // `/catchAll/[...slug]` and `/page/[...all]` are App Router pages, `/page/[slug]` a Pages
+    // Router page that takes precedence over `/page/[...all]`
     const fallbackFalseManifest = {
       routes: {},
       dynamicRoutes: {
@@ -1989,10 +1997,10 @@ describe("handleFallbackFalse", () => {
           fallback: false,
           dataRouteRegex: "^/catchAll/(.+?)\\.rsc$",
         },
-        "/page/catchAll/[...slug]": {
-          routeRegex: "^/page/catchAll/(.+?)(?:/)?$",
+        "/page/[slug]": {
+          routeRegex: "^/page/([^/]+?)(?:/)?$",
           fallback: false,
-          dataRouteRegex: "^/_next/data/BUILD_ID/page/catchAll/(.+?)\\.json$",
+          dataRouteRegex: "^/_next/data/BUILD_ID/page/([^/]+?)\\.json$",
         },
         "/page/[...all]": {
           routeRegex: "^/page/(.+?)(?:/)?$",
@@ -2002,49 +2010,60 @@ describe("handleFallbackFalse", () => {
       },
       preview: { previewModeId: "id" },
     } satisfies PrerenderManifest;
+    const action = { "next-action": "abc" };
 
     it.each([
-      ["a Server Action", { "next-action": "abc" }],
-      ["a form", { "content-type": "application/x-www-form-urlencoded" }],
+      ["a path", "https://on/catchAll/_forwarded-action"],
       [
-        "a multipart form",
-        { "content-type": "multipart/form-data; boundary=----x" },
+        "a catch-all path",
+        "https://on/catchAll/_forwarded-action/_forwarded-action",
       ],
-    ])(
-      "should not 404 %s posted to an App Router page that is not prerendered",
-      (_, headers) => {
-        const event = createEvent({
-          url: "https://on/catchAll/missing",
-          method: "POST",
-          headers,
-        });
+    ])("should not 404 a Server Action forwarded to %s", (_, url) => {
+      const event = createEvent({ url, method: "POST", headers: action });
 
-        const response = handleFallbackFalse(event, fallbackFalseManifest);
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
 
-        expect(response.event).toBe(event);
-      },
-    );
+      expect(response.event).toBe(event);
+    });
 
     it.each([
       [
-        "a POST that is not a Server Action",
+        "a Server Action with a param value",
         "/catchAll/missing",
         "POST",
-        { "content-type": "text/plain" },
+        action,
+      ],
+      [
+        "a Server Action with a param value after the placeholder",
+        "/catchAll/_forwarded-action/missing",
+        "POST",
+        action,
+      ],
+      [
+        "a form",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "content-type": "application/x-www-form-urlencoded" },
+      ],
+      [
+        "a multipart form",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "content-type": "multipart/form-data; boundary=----x" },
       ],
       [
         "a GET with a Server Action id",
-        "/catchAll/missing",
+        "/catchAll/_forwarded-action",
         "GET",
-        { "next-action": "abc" },
+        action,
       ],
       [
         "a Server Action to a Pages Router page before an App Router catch-all",
-        "/page/catchAll/missing",
+        "/page/_forwarded-action",
         "POST",
-        { "next-action": "abc" },
+        action,
       ],
-    ])("should 404 %s that is not prerendered", (_, path, method, headers) => {
+    ])("should 404 %s", (_, path, method, headers) => {
       const event = createEvent({ url: `https://on${path}`, method, headers });
 
       const response = handleFallbackFalse(event, fallbackFalseManifest);

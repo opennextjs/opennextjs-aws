@@ -1,10 +1,9 @@
 import type { NextConfig, RouteDefinition } from "types/next-types.js";
+import { FORWARDED_ACTION_PLACEHOLDER } from "utils/forwardedAction.js";
 import { getCrossPlatformPathRegex } from "utils/regex.js";
 import logger from "../../../logger.js";
 import { patchCode } from "../astCodePatcher.js";
 import type { CodePatcher } from "../codePatcher.js";
-
-const PLACEHOLDER = "_forwarded-action";
 
 // A whole dynamic segment of a route pattern: `/[id]`, `/[...slug]` or `/[[...slug]]`.
 // A static segment containing brackets (i.e. `/guide[beta]`) is kept.
@@ -78,10 +77,14 @@ export function getForwardedPaths(
     addTrailingSlash && !path.endsWith("/") ? `${path}/` : path;
 
   const dynamicPaths = routes.dynamic.map(({ page }) => {
-    const path = page.replace(DYNAMIC_SEGMENT_REGEX, `/${PLACEHOLDER}`);
+    const path = page.replace(
+      DYNAMIC_SEGMENT_REGEX,
+      `/${FORWARDED_ACTION_PLACEHOLDER}`,
+    );
     const candidates = Array.from(
       { length: maxDepth + 2 - getDepth(path) },
-      (_, index) => `${path}${`/${PLACEHOLDER}`.repeat(index)}`,
+      (_, index) =>
+        `${path}${`/${FORWARDED_ACTION_PLACEHOLDER}`.repeat(index)}`,
     );
     return [
       page,

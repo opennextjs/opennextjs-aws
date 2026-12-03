@@ -100,4 +100,15 @@ describe("handleFallbackFalse with a basePath", () => {
 
     expect(response.event).toBe(event);
   });
+
+  it("should not 404 a forwarded Server Action", () => {
+    const event = createEvent("/base/docs/_forwarded-action", {
+      method: "POST",
+      headers: { "next-action": "abc" },
+    });
+
+    const response = handleFallbackFalse(event, prerenderManifest);
+
+    expect(response.event).toBe(event);
+  });
 });

@@ -9,6 +9,7 @@ import type {
   RouteHas,
 } from "types/next-types";
 import type { InternalEvent, InternalResult } from "types/open-next";
+import { FORWARDED_ACTION_PLACEHOLDER } from "utils/forwardedAction";
 import {
   decodePathParams,
   normalizeRepeatedSlashes,
@@ -758,18 +759,35 @@ export function fixDataPage(
 }
 
 /**
- * Returns whether a request is a possible Server Action, as Next.js `getIsPossibleServerAction`.
+ * Returns whether a request is a Server Action forwarded by Next.js.
+ *
+ * A forwarded Server Action is a `POST` with the action id in the `next-action` header. Each dynamic
+ * segment of its path is the placeholder (see `patchForwardedActionPath`): a client can not choose
+ * the value of the params.
  *
  * @param event The request
- * @returns Whether the request is a `POST` with a Server Action id, a form or a multipart body
+ * @param path The path, without the basePath
+ * @param routeRegex The regex of the route serving the path
+ * @returns Whether the request is a forwarded Server Action
  */
-function isPossibleServerAction({ method, headers }: InternalEvent): boolean {
-  const contentType = headers["content-type"];
+function isForwardedServerAction(
+  { method, headers }: InternalEvent,
+  path: string,
+  routeRegex: string,
+): boolean {
+  if (method !== "POST" || headers["next-action"] === undefined) {
+    return false;
+  }
+  const params = getCompiledRegExp(routeRegex).exec(path)?.slice(1);
+  // A catch-all param holds several segments, an optional catch-all can be empty
   return (
-    method === "POST" &&
-    (headers["next-action"] !== undefined ||
-      contentType === "application/x-www-form-urlencoded" ||
-      contentType?.startsWith("multipart/form-data") === true)
+    params?.every(
+      (param) =>
+        param === undefined ||
+        param
+          .split("/")
+          .every((segment) => segment === FORWARDED_ACTION_PLACEHOLDER),
+    ) ?? false
   );
 }
 
@@ -779,9 +797,8 @@ function isPossibleServerAction({ method, headers }: InternalEvent): boolean {
  * A path is pregenerated when its decoded form is a key of the prerender manifest routes.
  * The rewrite only applies when no other static or dynamic route can serve the path.
  *
- * As in Next.js, a possible Server Action to an App Router page is not rewritten: the action runs
- * on a path that is not pregenerated (i.e. a forwarded Server Action), Next.js renders the 404 page
- * otherwise.
+ * A Server Action forwarded to an App Router page is not rewritten: Next.js runs it on a path
+ * that is not pregenerated (see `isForwardedServerAction`).
  *
  * @param internalEvent The incoming event
  * @param prerenderManifest The prerender manifest
@@ -829,9 +846,14 @@ export function handleFallbackFalse(
   );
   // The first match serves the path, the routes are in routing order
   const [routedTo] = matchedRoutes;
-  const isAppFallbackRoute =
+  const isForwardedAction =
     routedTo?.type === "app" &&
-    prerenderedFallbackRoutesName.includes(routedTo.route);
+    prerenderedFallbackRoutesName.includes(routedTo.route) &&
+    isForwardedServerAction(
+      internalEvent,
+      path,
+      dynamicRoutes[routedTo.route].routeRegex,
+    );
 
   let isPregenerated = false;
   try {
@@ -845,7 +867,7 @@ export function handleFallbackFalse(
     !isPregenerated &&
     matchedStaticRoute.length === 0 &&
     matchedDynamicRoute.length === 0 &&
-    !(isAppFallbackRoute && isPossibleServerAction(internalEvent))
+    !isForwardedAction
   ) {
     return {
       event: {
