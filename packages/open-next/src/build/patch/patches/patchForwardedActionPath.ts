@@ -69,6 +69,9 @@ export function getAppPages(
  * route, static or dynamic, ends with a slash. Not with `skipTrailingSlashRedirect`, which disables
  * the redirect: the slashes are left to the app (i.e. its middleware), as in Next.
  *
+ * Without `trailingSlash`, a path with a trailing slash would be redirected: with a `basePath`, the
+ * path of the root page is empty (the request is sent to the `basePath`, not to `${basePath}/`).
+ *
  * @param routes The static and dynamic routes of the routes manifest, in matching order
  * @param appPages The App Router pages, see `getAppPages`
  * @param config The Next config
@@ -78,11 +81,16 @@ export function getForwardedPaths(
   routes: Routes,
   appPages: Set<string>,
   {
+    basePath,
     trailingSlash,
     skipTrailingSlashRedirect,
-  }: Pick<NextConfig, "trailingSlash" | "skipTrailingSlashRedirect"> = {},
+  }: Pick<
+    NextConfig,
+    "basePath" | "trailingSlash" | "skipTrailingSlashRedirect"
+  > = {},
 ): ForwardedPaths {
   const addTrailingSlash = trailingSlash && !skipTrailingSlashRedirect;
+  const removeTrailingSlash = !trailingSlash && !skipTrailingSlashRedirect;
   const getPage = createPageMatcher(routes);
   const getDepth = (path: string) => path.split("/").length;
   // A path deeper than every route only matches catch-alls, one more segment changes nothing.
@@ -114,7 +122,12 @@ export function getForwardedPaths(
   });
   const staticPaths = routes.static
     .filter(isAppPage)
-    .map(({ page }) => [page, withTrailingSlash(page)]);
+    .map(({ page }) => [
+      page,
+      page === "/" && basePath && removeTrailingSlash
+        ? ""
+        : withTrailingSlash(page),
+    ]);
 
   return Object.fromEntries(
     [...staticPaths, ...dynamicPaths].filter(([page, path]) => page !== path),
@@ -136,7 +149,8 @@ export function getUnreachablePages(
 ): { page: string; path: string; routedTo?: string }[] {
   const getPage = createPageMatcher(routes);
   return Object.entries(paths).flatMap(([page, path]) => {
-    const routedTo = getPage(path);
+    // The empty path of the root page is the basePath
+    const routedTo = getPage(path || "/");
     return routedTo === page ? [] : [{ page, path, routedTo }];
   });
 }

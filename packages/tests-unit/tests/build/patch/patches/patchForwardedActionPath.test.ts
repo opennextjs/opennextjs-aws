@@ -231,6 +231,28 @@ describe("getForwardedPaths", () => {
     });
   });
 
+  test.each([
+    { config: { basePath: "/base" }, path: "" },
+    { config: { basePath: "/base", trailingSlash: true }, path: "/" },
+    {
+      config: { basePath: "/base", skipTrailingSlashRedirect: true },
+      path: "/",
+    },
+    { config: {}, path: "/" },
+  ])(
+    "the root page is forwarded to `$path` with $config",
+    ({ config, path }) => {
+      const appRoutes = {
+        static: [{ page: "/", regex: "^/(?:/)?$" }],
+        dynamic: [],
+      };
+
+      const paths = getForwardedPaths(appRoutes, allPages(appRoutes), config);
+
+      expect(paths["/"] ?? "/").toBe(path);
+    },
+  );
+
   test("with trailingSlash and skipTrailingSlashRedirect, no slash is added", () => {
     const appRoutes = {
       static: [{ page: "/items/new", regex: "^/items/new(?:/)?$" }],
@@ -304,6 +326,22 @@ describe("getUnreachablePages", () => {
         routedTo: "/docs/_forwarded-action",
       },
     ]);
+  });
+
+  test("no page for the root page with a basePath", () => {
+    const appRoutes = {
+      static: [{ page: "/", regex: "^/(?:/)?$" }],
+      dynamic: [],
+    };
+
+    expect(
+      getUnreachablePages(
+        appRoutes,
+        getForwardedPaths(appRoutes, allPages(appRoutes), {
+          basePath: "/base",
+        }),
+      ),
+    ).toEqual([]);
   });
 
   test("no page for a catch-all of the Pages Router", () => {
@@ -406,6 +444,15 @@ describe("patchForwardedActionPath", () => {
     });
 
     expect(url.pathname).toBe(`/base${path}`);
+  });
+
+  test("the patched runtime forwards the root page to an empty path", async () => {
+    const url = await getForwardedUrl(
+      patchCode(minifiedForward, createRule({ "/": "" })),
+      { basePath: "/base", workerPathname: "/" },
+    );
+
+    expect(url.href).toBe("https://example.com/base");
   });
 
   test("only the path is rewritten in minified code", () => {
