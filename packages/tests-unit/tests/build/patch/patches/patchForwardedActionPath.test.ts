@@ -127,6 +127,29 @@ describe("getForwardedPaths", () => {
       paths: { "/guide[beta]/[id]": "/guide[beta]/_forwarded-action" },
     },
     {
+      name: "dynamic segments prefixed by an interception marker",
+      dynamicRoutes: [
+        {
+          page: "/albums/(.)[album]",
+          regex: "^/albums/\\(\\.\\)([^/]+?)(?:/)?$",
+        },
+        {
+          page: "/albums/(.)[album]/[song]",
+          regex: "^/albums/\\(\\.\\)([^/]+?)/([^/]+?)(?:/)?$",
+        },
+        {
+          page: "/a/(..)(..)[id]",
+          regex: "^/a/\\(\\.\\.\\)\\(\\.\\.\\)([^/]+?)(?:/)?$",
+        },
+      ],
+      paths: {
+        "/albums/(.)[album]": "/albums/(.)_forwarded-action",
+        "/albums/(.)[album]/[song]":
+          "/albums/(.)_forwarded-action/_forwarded-action",
+        "/a/(..)(..)[id]": "/a/(..)(..)_forwarded-action",
+      },
+    },
+    {
       name: "a catch-all without sibling",
       dynamicRoutes: [routes.catchAll],
       paths: { "/docs/[...slug]": `/docs/${placeholders(1)}` },

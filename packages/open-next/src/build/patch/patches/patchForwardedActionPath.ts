@@ -5,9 +5,11 @@ import logger from "../../../logger.js";
 import { patchCode } from "../astCodePatcher.js";
 import type { CodePatcher } from "../codePatcher.js";
 
-// A whole dynamic segment of a route pattern: `/[id]`, `/[...slug]` or `/[[...slug]]`.
+// A whole dynamic segment of a route pattern: `/[id]`, `/[...slug]` or `/[[...slug]]`,
+// optionally prefixed by an interception marker (`(.)`, `(..)`, `(..)(..)`, `(...)`).
 // A static segment containing brackets (i.e. `/guide[beta]`) is kept.
-const DYNAMIC_SEGMENT_REGEX = /\/\[[^/]*\](?=\/|$)/g;
+const DYNAMIC_SEGMENT_REGEX =
+  /(\/(?:\(\.\.\)\(\.\.\)|\(\.\.\.\)|\(\.\.\)|\(\.\))?)\[[^/]*\](?=\/|$)/g;
 
 /**
  * The path to forward to, by route pattern.
@@ -106,7 +108,7 @@ export function getForwardedPaths(
   const dynamicPaths = routes.dynamic.filter(isAppPage).map(({ page }) => {
     const path = page.replace(
       DYNAMIC_SEGMENT_REGEX,
-      `/${FORWARDED_ACTION_PLACEHOLDER}`,
+      `$1${FORWARDED_ACTION_PLACEHOLDER}`,
     );
     const candidates = Array.from(
       { length: maxDepth + 2 - getDepth(path) },
