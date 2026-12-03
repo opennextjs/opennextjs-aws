@@ -25,6 +25,7 @@ import {
   escapeRegex,
   getUrlParts,
   isExternal,
+  removeBasePath,
   unescapeRegex,
 } from "./util";
 
@@ -790,22 +791,25 @@ export function handleFallbackFalse(
   internalEvent: InternalEvent,
   prerenderManifest?: PrerenderManifest,
 ): { event: InternalEvent; isISR: boolean } {
-  const { rawPath } = internalEvent;
+  // The prerender manifest has no basePath, the route matchers expect it
+  const path = removeBasePath(internalEvent.rawPath);
+  const basePath =
+    path === internalEvent.rawPath ? "" : (NextConfig.basePath ?? "");
   const { dynamicRoutes = {}, routes = {} } = prerenderManifest ?? {};
   const prerenderedFallbackRoutes = Object.entries(dynamicRoutes).filter(
     ([, { fallback }]) => fallback === false,
   );
   const routeFallback = prerenderedFallbackRoutes.some(([, { routeRegex }]) =>
-    getCompiledRegExp(routeRegex).test(rawPath),
+    getCompiledRegExp(routeRegex).test(path),
   );
   const locales = NextConfig.i18n?.locales;
   const routesAlreadyHaveLocale =
-    locales?.includes(rawPath.split("/")[1]) ||
+    locales?.includes(path.split("/")[1]) ||
     // If we don't use locales, we don't need to add the default locale
     locales === undefined;
   let localizedPath = routesAlreadyHaveLocale
-    ? rawPath
-    : `/${NextConfig.i18n?.defaultLocale}${rawPath}`;
+    ? path
+    : `/${NextConfig.i18n?.defaultLocale}${path}`;
   // We need to remove the trailing slash if it exists
   if (
     // Not if localizedPath is "/" tho, because that would not make it find `isPregenerated` below since it would be try to match an empty string.
@@ -815,11 +819,11 @@ export function handleFallbackFalse(
   ) {
     localizedPath = localizedPath.slice(0, -1);
   }
-  const matchedStaticRoute = staticRouteMatcher(localizedPath);
+  const matchedStaticRoute = staticRouteMatcher(`${basePath}${localizedPath}`);
   const prerenderedFallbackRoutesName = prerenderedFallbackRoutes.map(
     ([name]) => name,
   );
-  const matchedRoutes = dynamicRouteMatcher(localizedPath);
+  const matchedRoutes = dynamicRouteMatcher(`${basePath}${localizedPath}`);
   const matchedDynamicRoute = matchedRoutes.filter(
     ({ route }) => !prerenderedFallbackRoutesName.includes(route),
   );
