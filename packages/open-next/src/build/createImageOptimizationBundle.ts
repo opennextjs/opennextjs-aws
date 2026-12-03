@@ -78,10 +78,17 @@ export async function createImageOptimizationBundle(
   //       "next" package. And the "next" package from user's app should
   //       be used. We also set @opentelemetry/api as external because it seems to be
   //       required by Next 15 even though it's not used.
+  //       @next/safe-image-optimization (Next 16.5+) is only used when
+  //       `experimental.imgOptSafeMode` is enabled, which is not supported. It requires
+  //       optional packages that are usually not installed and can not be resolved.
   buildHelper.esbuildSync(
     {
       entryPoints: [path.join(outputPath, "index.mjs")],
-      external: ["sharp", "@opentelemetry/api"],
+      external: [
+        "sharp",
+        "@opentelemetry/api",
+        "@next/safe-image-optimization",
+      ],
       allowOverwrite: true,
       outfile: path.join(outputPath, "index.mjs"),
       banner: {
