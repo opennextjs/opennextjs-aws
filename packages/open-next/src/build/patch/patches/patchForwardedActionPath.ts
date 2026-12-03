@@ -163,8 +163,8 @@ const warnedManifests = new WeakSet<object>();
 /**
  * Returns the source of the expression computing the path to forward to.
  *
- * A route that is not in `paths` (i.e. a static route, unless a trailing slash is added) is
- * forwarded to as it is.
+ * A route that is not in `paths` (i.e. a static route, unless a trailing slash is added or it is
+ * the root page with a basePath) is forwarded to as it is.
  *
  * @param pathname The source of the expression holding the route pattern
  * @param paths The path to forward to, by route pattern
