@@ -32,3 +32,13 @@ export async function ISRComponent() {
     </div>
   );
 }
+
+export async function TaggedByIdComponent({ id }: { id: string }) {
+  "use cache";
+  cacheTag(`prerendered-${id}`);
+  return (
+    <div>
+      <p data-testid="prerendered-value">{Date.now()}</p>
+    </div>
+  );
+}

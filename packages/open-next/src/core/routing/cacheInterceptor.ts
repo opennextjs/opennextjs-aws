@@ -27,6 +27,7 @@ import {
 import {
   CACHE_CONTROL_HEADER,
   CACHE_TAGS_HEADER,
+  NEXT_POSTPONED_HEADER,
   NO_STORE_CACHE_CONTROL,
   OPEN_NEXT_CACHE_HEADER,
   PRERENDER_REVALIDATE_HEADER,
@@ -128,7 +129,6 @@ const VARY_HEADER =
   "RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch, Next-Url";
 const NEXT_SEGMENT_PREFETCH_HEADER = "next-router-segment-prefetch";
 const NEXT_PRERENDER_HEADER = "x-nextjs-prerender";
-const NEXT_POSTPONED_HEADER = "x-nextjs-postponed";
 
 /**
  * Internal header that can be stored in a cache entry but must not be sent to the client.

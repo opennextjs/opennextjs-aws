@@ -855,6 +855,44 @@ describe("revalidateIfRequired", () => {
     expect(first.MessageDeduplicationId).toBe(second.MessageDeduplicationId);
   });
 
+  it("should send to queue for a resumed PPR page stale by tag", async () => {
+    // Next.js does not set x-nextjs-cache on a response with a postponed part
+    const headers: Record<string, string> = {
+      "x-nextjs-postponed": "1",
+    };
+    sendMock.mockClear();
+    globalThis.__openNextAls.getStore.mockReturnValue({
+      lastModified: 1,
+      entryLastModified: 1000,
+    });
+    await revalidateIfRequired("localhost", "/path", headers);
+
+    expect(sendMock).toHaveBeenCalledWith({
+      MessageBody: {
+        host: "localhost",
+        url: "/path",
+        eTag: expect.any(String),
+        lastModified: 1000,
+      },
+      MessageDeduplicationId: expect.any(String),
+      MessageGroupId: expect.any(String),
+    });
+  });
+
+  it("should not send to queue for a fresh resumed PPR page", async () => {
+    const headers: Record<string, string> = {
+      "x-nextjs-postponed": "1",
+    };
+    sendMock.mockClear();
+    globalThis.__openNextAls.getStore.mockReturnValue({
+      lastModified: 1000,
+      entryLastModified: 1000,
+    });
+    await revalidateIfRequired("localhost", "/path", headers);
+
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
   it("should not throw when send fails", async () => {
     const headers: Record<string, string> = {
       "x-nextjs-cache": "STALE",
