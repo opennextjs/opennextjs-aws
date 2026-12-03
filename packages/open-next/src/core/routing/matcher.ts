@@ -761,9 +761,10 @@ export function fixDataPage(
 /**
  * Returns whether a request is a Server Action forwarded by Next.js.
  *
- * A forwarded Server Action is a `POST` with the action id in the `next-action` header. Each dynamic
- * segment of its path is the placeholder (see `patchForwardedActionPath`): a client can not choose
- * the value of the params.
+ * A forwarded Server Action is a `POST` with the action id in the `next-action` header and a
+ * non-empty `x-action-forwarded` header (which causes Next.js to skip rendering the page). Each
+ * dynamic segment of its path is the placeholder (see `patchForwardedActionPath`): a client can not
+ * choose the value of the params.
  *
  * @param event The request
  * @param path The path, without the basePath
@@ -775,18 +776,20 @@ function isForwardedServerAction(
   path: string,
   routeRegex: string,
 ): boolean {
-  if (method !== "POST" || headers["next-action"] === undefined) {
+  if (
+    method !== "POST" ||
+    headers["next-action"] === undefined ||
+    !headers["x-action-forwarded"]
+  ) {
     return false;
   }
   const params = getCompiledRegExp(routeRegex).exec(path)?.slice(1);
-  // A catch-all param holds several segments, an optional catch-all can be empty
+  // A catch-all param holds several segments; forwarded paths always fill optional catch-alls too
   return (
-    params?.every(
-      (param) =>
-        param === undefined ||
-        param
-          .split("/")
-          .every((segment) => segment === FORWARDED_ACTION_PLACEHOLDER),
+    params?.every((param) =>
+      param
+        ?.split("/")
+        .every((segment) => segment === FORWARDED_ACTION_PLACEHOLDER),
     ) ?? false
   );
 }
@@ -885,6 +888,6 @@ export function handleFallbackFalse(
 
   return {
     event: internalEvent,
-    isISR: routeFallback || isPregenerated,
+    isISR: !isForwardedAction && (routeFallback || isPregenerated),
   };
 }
