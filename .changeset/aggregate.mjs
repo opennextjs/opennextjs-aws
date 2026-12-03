@@ -37,11 +37,13 @@ for (const line of lines) {
 const notes = ["#### Changes", ...changes].join("\n");
 console.log(notes);
 
-const delimiter = randomUUID();
-await fs.appendFile(
-  process.env.GITHUB_OUTPUT,
-  `version=v${version}\nnotes<<${delimiter}\n${notes}\n${delimiter}\n`,
-);
+if (process.env.GITHUB_OUTPUT) {
+  const delimiter = randomUUID();
+  await fs.appendFile(
+    process.env.GITHUB_OUTPUT,
+    `version=v${version}\nnotes<<${delimiter}\n${notes}\n${delimiter}\n`,
+  );
+}
 
 execSync(`git tag v${version}`);
 execSync("git push origin --tags");

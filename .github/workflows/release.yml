@@ -60,4 +60,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.aggregate.outputs.version }}
           NOTES: ${{ steps.aggregate.outputs.notes }}
-        run: gh release create "$VERSION" --title "$VERSION" --notes "$NOTES"
+        run: gh release create "$VERSION" --title "$VERSION" --notes "$NOTES" --verify-tag
