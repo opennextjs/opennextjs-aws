@@ -1,6 +1,8 @@
 import { patchCode } from "@opennextjs/aws/build/patch/astCodePatcher.js";
 import {
   fetchRule,
+  incrementalCacheRule,
+  patchIncrementalCacheForISR,
   patchUnstableCacheForISR,
   patchUseCacheForISR,
   unstable_cacheRule,
@@ -159,6 +161,37 @@ describe("patchFetchCacheISR", () => {
     });
   });
   //TODO: Add test for Next 14.2.24
+});
+
+describe("patchIncrementalCacheForISR", () => {
+  test.each([
+    "node_modules/next/dist/server/lib/incremental-cache/index.js",
+    "node_modules/next/dist/compiled/next-server/app-page-turbo.runtime.prod.js",
+  ])("applies to %s", (filePath) => {
+    expect(filePath).toMatch(patchIncrementalCacheForISR.patches[0].pathFilter);
+  });
+
+  test("on unminified code", () => {
+    expect(
+      patchCode(
+        "const isOnDemandRevalidate = this.isOnDemandRevalidate || (workStore == null ? void 0 : workStore.isOnDemandRevalidate);",
+        incrementalCacheRule,
+      ),
+    ).toMatchInlineSnapshot(
+      `"const isOnDemandRevalidate = (this.isOnDemandRevalidate || (workStore == null ? void 0 : workStore.isOnDemandRevalidate)) && !globalThis.__openNextAls?.getStore()?.isISRRevalidation;"`,
+    );
+  });
+
+  test("on minified code", () => {
+    expect(
+      patchCode(
+        "let r=C.workAsyncStorage.getStore(),n=this.isOnDemandRevalidate||(null==r?void 0:r.isOnDemandRevalidate),a=e5.workUnitAsyncStorage.getStore();",
+        incrementalCacheRule,
+      ),
+    ).toMatchInlineSnapshot(
+      `"let r=C.workAsyncStorage.getStore(),n=(this.isOnDemandRevalidate || (null==r?void 0:r.isOnDemandRevalidate)) && !globalThis.__openNextAls?.getStore()?.isISRRevalidation,a=e5.workUnitAsyncStorage.getStore();"`,
+    );
+  });
 });
 
 describe("patchUseCache", () => {
