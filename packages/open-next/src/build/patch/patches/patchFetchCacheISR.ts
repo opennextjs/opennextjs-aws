@@ -90,6 +90,16 @@ rule:
 fix:
   '($STORE.isOnDemandRevalidate && !globalThis.__openNextAls?.getStore()?.isISRRevalidation)'`;
 
+// Next.js >= 16.5 checks for an on-demand revalidation in `IncrementalCache#get` for
+// both `fetch` and `unstable_cache` instead of at their call sites.
+export const incrementalCacheRule = `
+rule:
+  pattern: this.isOnDemandRevalidate || $WORK_STORE_CHECK
+  inside:
+    kind: variable_declarator
+fix:
+  '(this.isOnDemandRevalidate || $WORK_STORE_CHECK) && !globalThis.__openNextAls?.getStore()?.isISRRevalidation'`;
+
 export const patchFetchCacheForISR: CodePatcher = {
   name: "patch-fetch-cache-for-isr",
   patches: [
@@ -117,6 +127,21 @@ export const patchUnstableCacheForISR: CodePatcher = {
       ),
       contentFilter: /\.isOnDemandRevalidate/,
       patchCode: createPatchCode(unstable_cacheRule, Lang.JavaScript),
+    },
+  ],
+};
+
+export const patchIncrementalCacheForISR: CodePatcher = {
+  name: "patch-incremental-cache-for-isr",
+  patches: [
+    {
+      versions: ">=16.5.0",
+      pathFilter: getCrossPlatformPathRegex(
+        String.raw`(\.runtime\..*\.js|incremental-cache/index\.js)$`,
+        { escape: false },
+      ),
+      contentFilter: /this\.isOnDemandRevalidate\s*\|\|/,
+      patchCode: createPatchCode(incrementalCacheRule, Lang.JavaScript),
     },
   ],
 };

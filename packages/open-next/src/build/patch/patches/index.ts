@@ -2,6 +2,7 @@ export { getEnvVarsPatch } from "./patchEnvVar.js";
 export { patchNextServer } from "./patchNextServer.js";
 export {
   patchFetchCacheForISR,
+  patchIncrementalCacheForISR,
   patchUnstableCacheForISR,
   patchUseCacheForISR,
 } from "./patchFetchCacheISR.js";
