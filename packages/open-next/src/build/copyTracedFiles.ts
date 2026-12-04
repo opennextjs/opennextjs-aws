@@ -16,6 +16,7 @@ import {
 import path from "node:path";
 
 import {
+  loadAppPathRoutesManifest,
   loadAppPathsManifest,
   loadBuildId,
   loadConfig,
@@ -23,6 +24,7 @@ import {
   loadMiddlewareManifest,
   loadPagesManifest,
   loadPrerenderManifest,
+  loadRoutesManifest,
 } from "config/util.js";
 import { getCrossPlatformPathRegex } from "utils/regex.js";
 import logger from "../logger.js";
@@ -107,8 +109,10 @@ export function getManifests(nextDir: string) {
     prerenderManifest: loadPrerenderManifest(nextDir),
     pagesManifest: loadPagesManifest(nextDir),
     appPathsManifest: loadAppPathsManifest(nextDir),
+    appPathRoutesManifest: loadAppPathRoutesManifest(nextDir),
     middlewareManifest: loadMiddlewareManifest(nextDir),
     functionsConfigManifest: loadFunctionsConfigManifest(nextDir),
+    routesManifest: loadRoutesManifest(nextDir),
   };
 }
 

@@ -9,6 +9,7 @@ import type {
   RouteHas,
 } from "types/next-types";
 import type { InternalEvent, InternalResult } from "types/open-next";
+import { FORWARDED_ACTION_PLACEHOLDER } from "utils/forwardedAction";
 import {
   decodePathParams,
   normalizeRepeatedSlashes,
@@ -25,6 +26,7 @@ import {
   escapeRegex,
   getUrlParts,
   isExternal,
+  removeBasePath,
   unescapeRegex,
 } from "./util";
 
@@ -757,10 +759,49 @@ export function fixDataPage(
 }
 
 /**
+ * Returns whether a request is a Server Action forwarded by Next.js.
+ *
+ * A forwarded Server Action is a `POST` with the action id in the `next-action` header and a
+ * non-empty `x-action-forwarded` header (which causes Next.js to skip rendering the page). Each
+ * dynamic segment of its path is the placeholder (see `patchForwardedActionPath`): a client can not
+ * choose the value of the params.
+ *
+ * @param event The request
+ * @param path The path, without the basePath
+ * @param routeRegex The regex of the route serving the path
+ * @returns Whether the request is a forwarded Server Action
+ */
+function isForwardedServerAction(
+  { method, headers }: InternalEvent,
+  path: string,
+  routeRegex: string,
+): boolean {
+  if (
+    method !== "POST" ||
+    headers["next-action"] === undefined ||
+    !headers["x-action-forwarded"]
+  ) {
+    return false;
+  }
+  const params = getCompiledRegExp(routeRegex).exec(path)?.slice(1);
+  // A catch-all param holds several segments; forwarded paths always fill optional catch-alls too
+  return (
+    params?.every((param) =>
+      param
+        ?.split("/")
+        .every((segment) => segment === FORWARDED_ACTION_PLACEHOLDER),
+    ) ?? false
+  );
+}
+
+/**
  * Rewrites the event to `/404` for paths that `fallback: false` routes do not pregenerate.
  *
  * A path is pregenerated when its decoded form is a key of the prerender manifest routes.
  * The rewrite only applies when no other static or dynamic route can serve the path.
+ *
+ * A Server Action forwarded to an App Router page is not rewritten: Next.js runs it on a path
+ * that is not pregenerated (see `isForwardedServerAction`).
  *
  * @param internalEvent The incoming event
  * @param prerenderManifest The prerender manifest
@@ -770,22 +811,30 @@ export function handleFallbackFalse(
   internalEvent: InternalEvent,
   prerenderManifest?: PrerenderManifest,
 ): { event: InternalEvent; isISR: boolean } {
-  const { rawPath } = internalEvent;
+  // The prerender manifest has no basePath, the route matchers expect it
+  const basePath = NextConfig.basePath ?? "";
+  const path = removeBasePath(internalEvent.rawPath);
+  if (basePath && path === internalEvent.rawPath) {
+    return {
+      event: internalEvent,
+      isISR: false,
+    };
+  }
   const { dynamicRoutes = {}, routes = {} } = prerenderManifest ?? {};
   const prerenderedFallbackRoutes = Object.entries(dynamicRoutes).filter(
     ([, { fallback }]) => fallback === false,
   );
   const routeFallback = prerenderedFallbackRoutes.some(([, { routeRegex }]) =>
-    getCompiledRegExp(routeRegex).test(rawPath),
+    getCompiledRegExp(routeRegex).test(path),
   );
   const locales = NextConfig.i18n?.locales;
   const routesAlreadyHaveLocale =
-    locales?.includes(rawPath.split("/")[1]) ||
+    locales?.includes(path.split("/")[1]) ||
     // If we don't use locales, we don't need to add the default locale
     locales === undefined;
   let localizedPath = routesAlreadyHaveLocale
-    ? rawPath
-    : `/${NextConfig.i18n?.defaultLocale}${rawPath}`;
+    ? path
+    : `/${NextConfig.i18n?.defaultLocale}${path}`;
   // We need to remove the trailing slash if it exists
   if (
     // Not if localizedPath is "/" tho, because that would not make it find `isPregenerated` below since it would be try to match an empty string.
@@ -795,13 +844,24 @@ export function handleFallbackFalse(
   ) {
     localizedPath = localizedPath.slice(0, -1);
   }
-  const matchedStaticRoute = staticRouteMatcher(localizedPath);
+  const matchedStaticRoute = staticRouteMatcher(`${basePath}${localizedPath}`);
   const prerenderedFallbackRoutesName = prerenderedFallbackRoutes.map(
     ([name]) => name,
   );
-  const matchedDynamicRoute = dynamicRouteMatcher(localizedPath).filter(
+  const matchedRoutes = dynamicRouteMatcher(`${basePath}${localizedPath}`);
+  const matchedDynamicRoute = matchedRoutes.filter(
     ({ route }) => !prerenderedFallbackRoutesName.includes(route),
   );
+  // The first match serves the path, the routes are in routing order
+  const [routedTo] = matchedRoutes;
+  const isForwardedAction =
+    routedTo?.type === "app" &&
+    prerenderedFallbackRoutesName.includes(routedTo.route) &&
+    isForwardedServerAction(
+      internalEvent,
+      path,
+      dynamicRoutes[routedTo.route].routeRegex,
+    );
 
   let isPregenerated = false;
   try {
@@ -814,7 +874,8 @@ export function handleFallbackFalse(
     routeFallback &&
     !isPregenerated &&
     matchedStaticRoute.length === 0 &&
-    matchedDynamicRoute.length === 0
+    matchedDynamicRoute.length === 0 &&
+    !isForwardedAction
   ) {
     return {
       event: {
@@ -832,6 +893,6 @@ export function handleFallbackFalse(
 
   return {
     event: internalEvent,
-    isISR: routeFallback || isPregenerated,
+    isISR: !isForwardedAction && (routeFallback || isPregenerated),
   };
 }

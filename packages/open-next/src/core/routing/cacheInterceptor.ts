@@ -44,6 +44,7 @@ import { debug } from "../../adapters/logger";
 import { localizePathname } from "./i18n";
 import { generateMessageGroupId } from "./queue";
 import { dynamicRouteMatcher } from "./routeMatcher";
+import { removeBasePath } from "./util";
 
 const CACHE_ONE_YEAR = 60 * 60 * 24 * 365;
 const CACHE_ONE_MONTH = 60 * 60 * 24 * 30;
@@ -516,14 +517,7 @@ export async function cacheInterceptor(
     debug("Preview mode detected, passing through to handler");
     return event;
   }
-  const basePath = NextConfig.basePath;
-  const pathWithoutBasePath = !basePath
-    ? event.rawPath
-    : event.rawPath === basePath
-      ? "/"
-      : event.rawPath.startsWith(`${basePath}/`)
-        ? event.rawPath.slice(basePath.length)
-        : event.rawPath;
+  const pathWithoutBasePath = removeBasePath(event.rawPath);
   // Locale detection must inspect the first segment after basePath.
   let localizedPath = localizePathname(event, pathWithoutBasePath);
   // We also need to remove trailing slash
