@@ -274,6 +274,21 @@ describe("handleMiddleware", () => {
     expect(result.rewriteStatusCode).toEqual(403);
   });
 
+  it("should not set a status for a rewrite with the default status", async () => {
+    middleware.mockResolvedValue(
+      NextResponse.rewrite("http://localhost/rewrite"),
+    );
+
+    const result = await handleMiddleware(
+      createEvent({ headers: { host: "localhost" } }),
+      "",
+      middlewareLoader,
+    );
+
+    expect(result.rawPath).toEqual("/rewrite");
+    expect(result.rewriteStatusCode).toBeUndefined();
+  });
+
   it("should not set a status for an external rewrite", async () => {
     middleware.mockResolvedValue(
       NextResponse.rewrite("http://external/rewrite", { status: 403 }),

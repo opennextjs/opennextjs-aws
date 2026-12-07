@@ -184,7 +184,7 @@ export interface RoutingResult {
 
   // The resolved route after applying rewrites, if used with an external middleware will be defined in x-opennext-resolved-routes header as a json encoded array
   resolvedRoutes: ResolvedRoute[];
-  // The status code set by the middleware on a rewrite or `NextResponse.next()`
+  // The non-200 status code set by the middleware on an internal rewrite or `NextResponse.next()`
   rewriteStatusCode?: number;
 }
 

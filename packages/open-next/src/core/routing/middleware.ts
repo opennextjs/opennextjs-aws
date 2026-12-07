@@ -57,6 +57,9 @@ function defaultMiddlewareLoader() {
  * `x-middleware-set-cookie` is only forwarded on the request headers of the returned `MiddlewareEvent`,
  * regardless of the allowlist.
  *
+ * A non-200 status on `NextResponse.next()` or an internal `NextResponse.rewrite()` is
+ * preserved in `rewriteStatusCode`.
+ *
  * @param internalEvent The internal request event.
  * @param initialSearch The initial query string received by the handler.
  * @param middlewareLoader The middleware loader, overridden by unit tests.
@@ -274,8 +277,6 @@ export async function handleMiddleware(
     remoteAddress: internalEvent.remoteAddress,
     isExternalRewrite,
     rewriteStatusCode:
-      !isExternalRewrite && (rewriteUrl || statusCode !== 200)
-        ? statusCode
-        : undefined,
+      !isExternalRewrite && statusCode !== 200 ? statusCode : undefined,
   } satisfies MiddlewareEvent;
 }
