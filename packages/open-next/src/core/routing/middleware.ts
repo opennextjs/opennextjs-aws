@@ -274,6 +274,8 @@ export async function handleMiddleware(
     remoteAddress: internalEvent.remoteAddress,
     isExternalRewrite,
     rewriteStatusCode:
-      rewriteUrl && !isExternalRewrite ? statusCode : undefined,
+      !isExternalRewrite && (rewriteUrl || statusCode !== 200)
+        ? statusCode
+        : undefined,
   } satisfies MiddlewareEvent;
 }
