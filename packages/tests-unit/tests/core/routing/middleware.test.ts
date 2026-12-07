@@ -234,6 +234,61 @@ describe("handleMiddleware", () => {
     });
   });
 
+  it("should keep the status of a NextResponse.next() response", async () => {
+    middleware.mockResolvedValue(NextResponse.next({ status: 404 }));
+
+    const result = await handleMiddleware(
+      createEvent({ url: "https://on/missing" }),
+      "",
+      middlewareLoader,
+    );
+
+    expect(result).not.toHaveProperty("statusCode");
+    expect(result.rewriteStatusCode).toEqual(404);
+  });
+
+  it("should not set a status for a NextResponse.next() response with the default status", async () => {
+    middleware.mockResolvedValue(NextResponse.next());
+
+    const result = await handleMiddleware(
+      createEvent({}),
+      "",
+      middlewareLoader,
+    );
+
+    expect(result.rewriteStatusCode).toBeUndefined();
+  });
+
+  it("should keep the status of a rewrite", async () => {
+    middleware.mockResolvedValue(
+      NextResponse.rewrite("http://localhost/rewrite", { status: 403 }),
+    );
+
+    const result = await handleMiddleware(
+      createEvent({ headers: { host: "localhost" } }),
+      "",
+      middlewareLoader,
+    );
+
+    expect(result.rawPath).toEqual("/rewrite");
+    expect(result.rewriteStatusCode).toEqual(403);
+  });
+
+  it("should not set a status for an external rewrite", async () => {
+    middleware.mockResolvedValue(
+      NextResponse.rewrite("http://external/rewrite", { status: 403 }),
+    );
+
+    const result = await handleMiddleware(
+      createEvent({ headers: { host: "localhost" } }),
+      "",
+      middlewareLoader,
+    );
+
+    expect(result.isExternalRewrite).toBe(true);
+    expect(result.rewriteStatusCode).toBeUndefined();
+  });
+
   it("should map x-middleware-request- headers as request headers", async () => {
     const event = createEvent({});
     middleware.mockResolvedValue({
