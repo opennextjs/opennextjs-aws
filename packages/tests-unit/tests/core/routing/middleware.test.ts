@@ -304,6 +304,83 @@ describe("handleMiddleware", () => {
     expect(result.rewriteStatusCode).toBeUndefined();
   });
 
+  it("should redirect for a NextResponse.next() response with a redirect status and a location", async () => {
+    middleware.mockResolvedValue(
+      NextResponse.next({
+        status: 307,
+        headers: { location: "https://on/redirect" },
+      }),
+    );
+
+    const result = await handleMiddleware(
+      createEvent({}),
+      "",
+      middlewareLoader,
+    );
+
+    expect(result.statusCode).toEqual(307);
+    expect(result.headers.location).toEqual("/redirect");
+    expect(result.headers).not.toHaveProperty("x-middleware-next");
+  });
+
+  it("should redirect for an internal rewrite with a redirect status and a location", async () => {
+    middleware.mockResolvedValue(
+      NextResponse.rewrite("http://localhost/rewrite", {
+        status: 308,
+        headers: { location: "http://localhost/redirect" },
+      }),
+    );
+
+    const result = await handleMiddleware(
+      createEvent({
+        url: "http://localhost/",
+        headers: { host: "localhost" },
+      }),
+      "",
+      middlewareLoader,
+    );
+
+    expect(result.statusCode).toEqual(308);
+    expect(result.headers.location).toEqual("/redirect");
+    expect(result.headers).not.toHaveProperty("x-middleware-rewrite");
+  });
+
+  it("should proxy an external rewrite with a redirect status and a location", async () => {
+    middleware.mockResolvedValue(
+      NextResponse.rewrite("http://external/rewrite", {
+        status: 307,
+        headers: { location: "http://localhost/redirect" },
+      }),
+    );
+
+    const result = await handleMiddleware(
+      createEvent({ headers: { host: "localhost" } }),
+      "",
+      middlewareLoader,
+    );
+
+    expect(result).not.toHaveProperty("statusCode");
+    expect(result.isExternalRewrite).toBe(true);
+  });
+
+  it("should not redirect for a NextResponse.next() response with a location and a non-redirect status", async () => {
+    middleware.mockResolvedValue(
+      NextResponse.next({
+        status: 201,
+        headers: { location: "https://on/redirect" },
+      }),
+    );
+
+    const result = await handleMiddleware(
+      createEvent({}),
+      "",
+      middlewareLoader,
+    );
+
+    expect(result).not.toHaveProperty("statusCode");
+    expect(result.rewriteStatusCode).toEqual(201);
+  });
+
   it("should map x-middleware-request- headers as request headers", async () => {
     const event = createEvent({});
     middleware.mockResolvedValue({

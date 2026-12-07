@@ -29,3 +29,15 @@ test("Middleware Next Status Code on dynamic page", async ({
   expect(fetchResponse.status()).toBe(404);
   expect(await fetchResponse.text()).toContain("Next Status Code Dynamic");
 });
+
+test("Middleware Next Redirect", async ({ page, request }) => {
+  const response = await request.get("/next-redirect", { maxRedirects: 0 });
+
+  expect(response.status()).toBe(307);
+  expect(response.headers().location).toMatch(/\/redirect-destination$/);
+
+  await page.goto("/next-redirect");
+  await page.waitForURL("/redirect-destination");
+  const el = page.getByText("Redirect Destination", { exact: true });
+  await expect(el).toBeVisible();
+});

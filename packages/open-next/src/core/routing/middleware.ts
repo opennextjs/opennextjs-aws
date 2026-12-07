@@ -57,6 +57,8 @@ function defaultMiddlewareLoader() {
  * `x-middleware-set-cookie` is only forwarded on the request headers of the returned `MiddlewareEvent`,
  * regardless of the allowlist.
  *
+ * A response with a redirect status and a `location` header is returned as a redirect,
+ * even for `NextResponse.next()` or an internal `NextResponse.rewrite()`, as in Next.js.
  * A non-200 status on `NextResponse.next()` or an internal `NextResponse.rewrite()` is
  * preserved in `rewriteStatusCode`.
  *
@@ -249,9 +251,17 @@ export async function handleMiddleware(
     }
   }
 
-  // If the middleware wants to directly return a response (i.e. not using `NextResponse.next()` or `NextResponse.rewrite()`)
-  // we return the response directly
-  if (!rewriteUrl && !responseHeaders.get("x-middleware-next")) {
+  // Return the response directly when the middleware uses neither `next()` nor `rewrite()`,
+  // or when it sets a redirect status and a `location` header on `next()` or an internal rewrite.
+  // External rewrites are proxied first (see `resolve-routes.ts` in Next.js).
+  const isRedirect =
+    !isExternalRewrite &&
+    REDIRECTS.has(statusCode) &&
+    Boolean(responseHeaders.get("location"));
+  if (
+    isRedirect ||
+    (!rewriteUrl && !responseHeaders.get("x-middleware-next"))
+  ) {
     // transfer response body to res
     const body = (result.body as ReadableStream) ?? emptyReadableStream();
 
