@@ -26,6 +26,25 @@ test.describe("Composable Cache", () => {
     expect(fullyCachedText).toEqual(initialFullyCachedText);
   });
 
+  test("cache components render across concurrent requests", async ({
+    request,
+  }) => {
+    const responses = await Promise.all(
+      [
+        "/use-cache/ssr",
+        "/use-cache/isr",
+        "/use-cache/fetch",
+        `/use-cache/on-demand/concurrent-${Date.now()}`,
+        "/ppr",
+      ].map((path) => request.get(path)),
+    );
+
+    for (const response of responses) {
+      expect(response.status()).toBe(200);
+      expect(await response.text()).not.toBe("");
+    }
+  });
+
   test("revalidateTag should work for fullyCached component", async ({
     page,
     request,
@@ -172,5 +191,33 @@ test.describe("Composable Cache", () => {
     } while (isrText === initialIsrText);
     const fullyCachedText = await fullyCachedElt.textContent();
     expect(fullyCachedText).toEqual(initialFullyCachedText);
+  });
+
+  test("cached fetch should work in isr", async ({ page }) => {
+    const dateElt = page.getByTestId("date");
+    const isrElt = page.getByTestId("isr");
+    const load = async () => {
+      await page.goto("/use-cache/fetch");
+      await expect(dateElt).toBeVisible();
+      await expect(isrElt).toBeVisible();
+      return {
+        date: await dateElt.textContent(),
+        isr: await isrElt.textContent(),
+      };
+    };
+    const loadNextIsr = async (isr: string | null) => {
+      let current = await load();
+      while (current.isr === isr) {
+        await page.waitForTimeout(1000);
+        current = await load();
+      }
+      return current;
+    };
+
+    // The page must be revalidated once before its cached fetch is stable
+    const revalidated = await loadNextIsr((await load()).isr);
+    expect(revalidated.date).toBeTruthy();
+    const { date } = await loadNextIsr(revalidated.isr);
+    expect(date).toEqual(revalidated.date);
   });
 });
