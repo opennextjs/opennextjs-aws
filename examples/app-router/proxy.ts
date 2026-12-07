@@ -62,6 +62,10 @@ export default async function proxy(request: NextRequest) {
       status: 403,
     });
   }
+  // For: middleware.next.test.ts
+  if (path === "/next-status-code" || path === "/next-status-code-dynamic") {
+    return NextResponse.next({ status: 404 });
+  }
   if (path === "/cookies") {
     const res = NextResponse.next();
     res.cookies.set("foo", "bar");
