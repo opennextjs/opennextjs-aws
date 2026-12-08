@@ -290,8 +290,7 @@ describe("revalidate", () => {
     it("should render in an isolated request context", async () => {
       const outerStore = {
         host: "example.com",
-        lastModified: 1,
-        entryLastModified: 1000,
+        lastModified: 1000,
         isStale: true,
         requestId: "id",
         writtenTags: new Set(["tag"]),
@@ -300,10 +299,8 @@ describe("revalidate", () => {
       const inProcess = vi.fn(async () => {
         innerStore = globalThis.__openNextAls.getStore();
         expect(innerStore.lastModified).toBeUndefined();
-        expect(innerStore.entryLastModified).toBeUndefined();
         expect(innerStore.isStale).toBeUndefined();
         innerStore.lastModified = 2;
-        innerStore.entryLastModified = 2;
         innerStore.isStale = false;
       });
 
@@ -312,8 +309,7 @@ describe("revalidate", () => {
       expect(innerStore).not.toBe(outerStore);
       expect(innerStore.requestId).toBe("id");
       expect(innerStore.writtenTags.size).toBe(0);
-      expect(outerStore.lastModified).toBe(1);
-      expect(outerStore.entryLastModified).toBe(1000);
+      expect(outerStore.lastModified).toBe(1000);
       expect(outerStore.isStale).toBe(true);
     });
 

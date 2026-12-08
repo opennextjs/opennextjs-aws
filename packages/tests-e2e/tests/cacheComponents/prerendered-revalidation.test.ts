@@ -30,6 +30,7 @@ async function expectNewValue(
 
   // The regenerated entry is cached: later requests keep serving it.
   expect(await readValue(page, path, testId)).toEqual(current);
+  return current;
 }
 
 test.describe("Prerendered PPR page revalidation", () => {
@@ -37,16 +38,21 @@ test.describe("Prerendered PPR page revalidation", () => {
     page,
     request,
   }) => {
-    test.setTimeout(60000);
+    // Two regeneration cycles
+    test.setTimeout(90000);
     const path = "/use-cache/prerendered/route-handler";
     const initial = await readValue(page, path);
 
-    const response = await request.get(
-      "/api/revalidate-stale?id=route-handler",
-    );
+    let response = await request.get("/api/revalidate-stale?id=route-handler");
     expect(await response.text()).toEqual("DONE");
 
-    await expectNewValue(page, path, initial);
+    const regenerated = await expectNewValue(page, path, initial);
+
+    // Revalidating again within SQS FIFO's 5-minute deduplication window must not be dropped.
+    response = await request.get("/api/revalidate-stale?id=route-handler");
+    expect(await response.text()).toEqual("DONE");
+
+    await expectNewValue(page, path, regenerated);
   });
 
   test("updateTag in a server action regenerates the page", async ({

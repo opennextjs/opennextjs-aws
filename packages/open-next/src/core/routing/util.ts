@@ -395,20 +395,18 @@ export async function revalidateIfRequired(
         : internalMeta?._nextRewroteUrl
       : rawPath;
 
-    // We need to pass etag to the revalidation queue to try to bypass the default 5 min deduplication window.
+    // Include the entry's `lastModified` and `etag` in `MessageDeduplicationId` so that
+    // concurrent requests to the same stale entry deduplicate, while a regenerated entry gets a
+    // new id and is not dropped by SQS FIFO's 5-minute deduplication window.
     // https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/using-messagededuplicationid-property.html
-    // If you need to have a revalidation happen more frequently than 5 minutes,
-    // your page will need to have a different etag to bypass the deduplication window.
-    // If data has the same etag during these 5 min dedup window, it will be deduplicated and not revalidated.
     try {
       const hash = (str: string) =>
         crypto.createHash("md5").update(str).digest("hex");
 
-      // `1` when the entry is stale by tag, so that the deduplication id is the same for every copy of the entry
       const lastModified = store?.lastModified ?? 0;
 
-      // For some weird cases, lastModified is not set, haven't been able to figure out yet why
-      // For those cases we add the etag to the deduplication id, it might help
+      // For some weird cases, lastModified is not set, haven't been able to figure out yet why.
+      // For those cases we also include the etag in the deduplication id.
       const eTag = `${headers.etag ?? headers.ETag ?? ""}`;
 
       await globalThis.queue.send({
@@ -417,7 +415,7 @@ export async function revalidateIfRequired(
           url: revalidateUrl,
           eTag,
           // The time of the entry, so that the queue can skip it when it was revalidated since
-          lastModified: store?.entryLastModified ?? lastModified,
+          lastModified,
         },
         MessageDeduplicationId: hash(`${rawPath}-${lastModified}-${eTag}`),
         MessageGroupId: generateMessageGroupId(rawPath),

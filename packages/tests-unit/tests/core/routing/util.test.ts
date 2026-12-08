@@ -831,28 +831,29 @@ describe("revalidateIfRequired", () => {
     });
   });
 
-  it("should send the time of an entry stale by tag and dedupe on the sentinel", async () => {
+  it("should dedupe concurrent requests to the same entry and produce a new id after regeneration", async () => {
     const headers: Record<string, string> = {
-      "x-nextjs-cache": "STALE",
-      etag: "etag",
+      "x-nextjs-postponed": "1",
     };
     sendMock.mockClear();
     globalThis.__openNextAls.getStore.mockReturnValue({
-      lastModified: 1,
-      entryLastModified: 1000,
+      lastModified: 1000,
+      isStale: true,
     });
+    await revalidateIfRequired("localhost", "/path", headers);
     await revalidateIfRequired("localhost", "/path", headers);
 
     globalThis.__openNextAls.getStore.mockReturnValue({
-      lastModified: 1,
-      entryLastModified: 2000,
+      lastModified: 2000,
+      isStale: true,
     });
     await revalidateIfRequired("localhost", "/path", headers);
 
-    const [first, second] = sendMock.mock.calls.map(([msg]) => msg);
+    const [first, second, third] = sendMock.mock.calls.map(([msg]) => msg);
     expect(first.MessageBody.lastModified).toBe(1000);
-    expect(second.MessageBody.lastModified).toBe(2000);
+    expect(third.MessageBody.lastModified).toBe(2000);
     expect(first.MessageDeduplicationId).toBe(second.MessageDeduplicationId);
+    expect(third.MessageDeduplicationId).not.toBe(first.MessageDeduplicationId);
   });
 
   it("should send to queue when Next.js served a stale entry", async () => {
@@ -862,8 +863,7 @@ describe("revalidateIfRequired", () => {
     };
     sendMock.mockClear();
     globalThis.__openNextAls.getStore.mockReturnValue({
-      lastModified: 1,
-      entryLastModified: 1000,
+      lastModified: 1000,
       isStale: true,
     });
     await revalidateIfRequired("localhost", "/path", headers);
@@ -883,7 +883,7 @@ describe("revalidateIfRequired", () => {
   it.each([
     { name: "a fresh entry", store: { lastModified: 1000, isStale: false } },
     // i.e. an expired entry, rendered again by Next.js
-    { name: "no entry", store: { lastModified: 1 } },
+    { name: "no entry", store: { lastModified: 1000 } },
   ])(
     "should not send to queue when Next.js served $name",
     async ({ store }) => {
