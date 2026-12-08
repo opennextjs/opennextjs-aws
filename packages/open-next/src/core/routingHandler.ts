@@ -248,7 +248,7 @@ export default async function routingHandler(
         // A `fallback: false` route that is not pregenerated resolves to nothing,
         // so Next.js keeps evaluating the rewrites and a later rule can still win.
         const fallbackFalse = handleFallbackFalse(rewritten, PrerenderManifest);
-        return fallbackFalse.event.rawPath !== "/404";
+        return fallbackFalse.event === rewritten;
       }
       return false;
     };
@@ -303,20 +303,12 @@ export default async function routingHandler(
         staticRouteMatcher(eventOrResult.rawPath).length > 0;
     }
 
-    let isISR = false;
-    // We want to run this just before the dynamic route check
-    // We can skip it if its an external rewrite
-    if (!isExternalRewrite) {
-      const fallbackResult = handleFallbackFalse(
-        eventOrResult,
-        PrerenderManifest,
-      );
-      eventOrResult = fallbackResult.event;
-      isISR = fallbackResult.isISR;
-    }
-
     const foundDynamicRoute = dynamicRouteMatcher(eventOrResult.rawPath);
-    const isDynamicRoute = !isExternalRewrite && foundDynamicRoute.length > 0;
+    const isDynamicRoute =
+      !isExternalRewrite &&
+      foundDynamicRoute.length > 0 &&
+      handleFallbackFalse(eventOrResult, PrerenderManifest).event ===
+        eventOrResult;
 
     if (
       !(
@@ -342,6 +334,20 @@ export default async function routingHandler(
         );
         return stoppedAssetResult;
       }
+    }
+
+    let isISR = false;
+    // Run `handleFallbackFalse` after all rewrite phases so an unpregenerated
+    // `fallback: false` path can still match a `fallback` rewrite, and so a
+    // `fallback` rewrite to a `fallback: false` or prerendered route gets its
+    // final 404 / `isISR` status.
+    if (!isExternalRewrite) {
+      const fallbackResult = handleFallbackFalse(
+        eventOrResult,
+        PrerenderManifest,
+      );
+      eventOrResult = fallbackResult.event;
+      isISR = fallbackResult.isISR;
     }
 
     const isNextImageRoute = eventOrResult.rawPath.startsWith("/_next/image");

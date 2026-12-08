@@ -679,6 +679,100 @@ describe("routingHandler", () => {
     }
   });
 
+  it("passes an unpregenerated fallback: false path from afterFiles to fallback rewrites", async () => {
+    RoutesManifest.rewrites.afterFiles.push({
+      source: "/a",
+      destination: "/blog/missing",
+      regex: "^/a(?:/)?$",
+    });
+    RoutesManifest.rewrites.fallback.push({
+      source: "/blog/missing",
+      destination: "/about",
+      regex: "^/blog/missing(?:/)?$",
+    });
+    Object.assign(PrerenderManifest.dynamicRoutes, {
+      "/blog/[slug]": { routeRegex: "^/blog/([^/]+?)(?:/)?$", fallback: false },
+    });
+
+    try {
+      const result = (await routingHandler(
+        createEvent("/a"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/about");
+      expect(result.internalEvent.headers["x-invoke-status"]).toBeUndefined();
+    } finally {
+      RoutesManifest.rewrites.afterFiles.length = 0;
+      RoutesManifest.rewrites.fallback.length = 0;
+      delete (PrerenderManifest.dynamicRoutes as Record<string, unknown>)[
+        "/blog/[slug]"
+      ];
+    }
+  });
+
+  it("rewrites an unresolved fallback: false destination from fallback rewrites to /404", async () => {
+    RoutesManifest.rewrites.fallback.push({
+      source: "/d",
+      destination: "/blog/missing",
+      regex: "^/d(?:/)?$",
+    });
+    Object.assign(PrerenderManifest.dynamicRoutes, {
+      "/blog/[slug]": { routeRegex: "^/blog/([^/]+?)(?:/)?$", fallback: false },
+    });
+
+    try {
+      const result = (await routingHandler(
+        createEvent("/d"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/404");
+      expect(result.internalEvent.headers["x-invoke-status"]).toBe("404");
+      expect(result.isISR).toBe(false);
+    } finally {
+      RoutesManifest.rewrites.fallback.length = 0;
+      delete (PrerenderManifest.dynamicRoutes as Record<string, unknown>)[
+        "/blog/[slug]"
+      ];
+    }
+  });
+
+  it("stops fallback rewrites at a pregenerated fallback: false path and preserves isISR", async () => {
+    RoutesManifest.rewrites.fallback.push(
+      { source: "/d", destination: "/blog/valid", regex: "^/d(?:/)?$" },
+      {
+        source: "/blog/valid",
+        destination: "/about",
+        regex: "^/blog/valid(?:/)?$",
+      },
+    );
+    Object.assign(PrerenderManifest.dynamicRoutes, {
+      "/blog/[slug]": { routeRegex: "^/blog/([^/]+?)(?:/)?$", fallback: false },
+    });
+    Object.assign(PrerenderManifest.routes, {
+      "/blog/valid": {},
+    });
+
+    try {
+      const result = (await routingHandler(
+        createEvent("/d"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/blog/valid");
+      expect(result.isISR).toBe(true);
+    } finally {
+      RoutesManifest.rewrites.fallback.length = 0;
+      delete (PrerenderManifest.dynamicRoutes as Record<string, unknown>)[
+        "/blog/[slug]"
+      ];
+      delete (PrerenderManifest.routes as Record<string, unknown>)[
+        "/blog/valid"
+      ];
+    }
+  });
+
   it("applies every matching fallback rewrite, in order", async () => {
     RoutesManifest.rewrites.fallback.push(
       { source: "/", destination: "/d", regex: "^/(?:/)?$" },
