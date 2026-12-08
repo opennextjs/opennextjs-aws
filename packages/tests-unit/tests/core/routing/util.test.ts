@@ -855,7 +855,7 @@ describe("revalidateIfRequired", () => {
     expect(first.MessageDeduplicationId).toBe(second.MessageDeduplicationId);
   });
 
-  it("should send to queue for a resumed PPR page stale by tag", async () => {
+  it("should send to queue when Next.js served a stale entry", async () => {
     // Next.js does not set x-nextjs-cache on a response with a postponed part
     const headers: Record<string, string> = {
       "x-nextjs-postponed": "1",
@@ -864,6 +864,7 @@ describe("revalidateIfRequired", () => {
     globalThis.__openNextAls.getStore.mockReturnValue({
       lastModified: 1,
       entryLastModified: 1000,
+      isStale: true,
     });
     await revalidateIfRequired("localhost", "/path", headers);
 
@@ -879,14 +880,32 @@ describe("revalidateIfRequired", () => {
     });
   });
 
-  it("should not send to queue for a fresh resumed PPR page", async () => {
+  it.each([
+    { name: "a fresh entry", store: { lastModified: 1000, isStale: false } },
+    // i.e. an expired entry, rendered again by Next.js
+    { name: "no entry", store: { lastModified: 1 } },
+  ])(
+    "should not send to queue when Next.js served $name",
+    async ({ store }) => {
+      const headers: Record<string, string> = {
+        "x-nextjs-postponed": "1",
+      };
+      sendMock.mockClear();
+      globalThis.__openNextAls.getStore.mockReturnValue(store);
+      await revalidateIfRequired("localhost", "/path", headers);
+
+      expect(sendMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("should not send to queue while handling a revalidation", async () => {
     const headers: Record<string, string> = {
-      "x-nextjs-postponed": "1",
+      "x-nextjs-cache": "STALE",
     };
     sendMock.mockClear();
     globalThis.__openNextAls.getStore.mockReturnValue({
-      lastModified: 1000,
-      entryLastModified: 1000,
+      isISRRevalidation: true,
+      isStale: true,
     });
     await revalidateIfRequired("localhost", "/path", headers);
 

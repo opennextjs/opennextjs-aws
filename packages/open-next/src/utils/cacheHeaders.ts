@@ -11,11 +11,6 @@ export const CACHE_CONTROL_HEADER = "cache-control";
 export const NEXTJS_CACHE_HEADER = "x-nextjs-cache";
 
 /**
- * The name of the header Next.js sets on a response with a postponed (PPR) part.
- */
-export const NEXT_POSTPONED_HEADER = "x-nextjs-postponed";
-
-/**
  * The name of the header OpenNext uses to report the cache status of a response
  * served by the cache interceptor.
  */

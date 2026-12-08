@@ -292,6 +292,7 @@ describe("revalidate", () => {
         host: "example.com",
         lastModified: 1,
         entryLastModified: 1000,
+        isStale: true,
         requestId: "id",
         writtenTags: new Set(["tag"]),
       };
@@ -300,8 +301,10 @@ describe("revalidate", () => {
         innerStore = globalThis.__openNextAls.getStore();
         expect(innerStore.lastModified).toBeUndefined();
         expect(innerStore.entryLastModified).toBeUndefined();
+        expect(innerStore.isStale).toBeUndefined();
         innerStore.lastModified = 2;
         innerStore.entryLastModified = 2;
+        innerStore.isStale = false;
       });
 
       await runInContext(outerStore, () => createRevalidate(inProcess)(args));
@@ -311,6 +314,7 @@ describe("revalidate", () => {
       expect(innerStore.writtenTags.size).toBe(0);
       expect(outerStore.lastModified).toBe(1);
       expect(outerStore.entryLastModified).toBe(1000);
+      expect(outerStore.isStale).toBe(true);
     });
 
     it("should not invalidate the CDN when the revalidation fails", async () => {

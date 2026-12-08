@@ -67,13 +67,14 @@ describe.each(getInstalledNextPackages())(
     });
 
     it.each([
-      { name: "fresh", stale: false, regenerate: false },
-      { name: "stale", stale: true, regenerate: false },
+      { name: "fresh", stale: false, regenerate: false, recorded: false },
+      { name: "stale", stale: true, regenerate: false, recorded: true },
       {
         name: "stale prefetch",
         stale: true,
         prefetch: true,
         regenerate: false,
+        recorded: true,
       },
       { name: "on-demand", stale: true, onDemand: true, regenerate: true },
       { name: "expired", stale: -1, regenerate: true },
@@ -87,7 +88,10 @@ describe.each(getInstalledNextPackages())(
           require("./dist/server/response-cache/index.js").default;
         const source = `class Cache { ${ResponseCache.prototype.handleGet.toString()} }`;
         expect(applyRule(rule, parseCode(source)).matches).toHaveLength(1);
-        const Patched = runInNewContext(`(${patchCode(source, rule)})`);
+        const store: { isStale?: boolean } = {};
+        const Patched = runInNewContext(`(${patchCode(source, rule)})`, {
+          __openNextAls: { getStore: () => store },
+        });
         const cache = new Patched();
         cache.getCacheContext = () => ({});
         const regenerated = { value: "new" };
@@ -113,7 +117,28 @@ describe.each(getInstalledNextPackages())(
           testCase.regenerate ? 1 : 0,
         );
         expect(resolve).toHaveBeenCalledTimes(testCase.regenerate ? 0 : 1);
+        // The verdict is only recorded for an entry that is served
+        expect(store.isStale).toBe(testCase.recorded);
       },
     );
+
+    it("does not throw outside of a request context", async () => {
+      const require = createRequire(path.join(next.dir, "package.json"));
+      const ResponseCache =
+        require("./dist/server/response-cache/index.js").default;
+      const source = `class Cache { ${ResponseCache.prototype.handleGet.toString()} }`;
+      const Patched = runInNewContext(`(${patchCode(source, rule)})`);
+      const cache = new Patched();
+      cache.getCacheContext = () => ({});
+      const entry = { isStale: true, value: "old" };
+      await expect(
+        cache.handleGet(
+          "key",
+          vi.fn(),
+          { incrementalCache: { get: async () => entry } },
+          vi.fn(),
+        ),
+      ).resolves.toBe(entry);
+    });
   },
 );

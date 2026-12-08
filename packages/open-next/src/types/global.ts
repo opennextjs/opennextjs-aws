@@ -75,6 +75,13 @@ interface OpenNextRequestContext {
    * Sent to the revalidation queue in `MessageBody.lastModified`.
    */
   entryLastModified?: number;
+  /**
+   * Whether Next.js served a stale cache entry, stale by tag or by time.
+   *
+   * Set by `patchBackgroundRevalidation` from the `isStale` verdict of the Next.js response cache,
+   * read by `revalidateIfRequired` to queue the revalidation.
+   */
+  isStale?: boolean;
   waitUntil?: WaitUntil;
   /** We use this to deduplicate write of the tags*/
   writtenTags: Set<string>;

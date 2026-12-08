@@ -6,6 +6,12 @@ import type { CodePatcher } from "../codePatcher.js";
 //   if (entry && !context.isOnDemandRevalidate) { ...; if (!entry.isStale || context.isPrefetch) return ... }
 // which is minified in the compiled runtimes as:
 //   if ((a = ...) && !r.isOnDemandRevalidate && (n(a), i = !0, !a.isStale || r.isPrefetch)) return a;
+//
+// The entry is always served as is: OpenNext revalidates stale entries through its queue, see
+// `revalidateIfRequired`. Whether the entry is stale is recorded in the request store because
+// Next.js does not report it in `x-nextjs-cache` for a response with a postponed part.
+// The check is not reached for an on-demand revalidation nor for an expired entry
+// (`isStale === -1`): Next.js renders the page and nothing is recorded.
 export const rule = `
 rule:
   kind: binary_expression
@@ -29,7 +35,7 @@ rule:
             # Earlier unminified versions keep this flag in a local
             - pattern: "!isOnDemandRevalidate"
 fix:
-  'true'`;
+  '((globalThis.__openNextAls?.getStore() ?? {}).isStale = $ENTRY.isStale === true, true)'`;
 
 export const patchBackgroundRevalidation = {
   name: "patchBackgroundRevalidation",
