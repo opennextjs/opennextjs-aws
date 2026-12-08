@@ -526,20 +526,23 @@ export function handleRewrites<T extends RewriteDefinition>(
  * Applies every matching rewrite, in order.
  *
  * Next.js keeps evaluating the rewrites of a phase after a match, each one
- * against the URL produced by the previous match. This applies to
- * `beforeFiles`, `afterFiles` and `fallback` rewrites alike. An external
- * rewrite ends the evaluation. See
- * https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/server/lib/router-utils/resolve-routes.ts#L863-L932
+ * against the URL produced by the previous match. An external rewrite ends the
+ * evaluation. `afterFiles` and `fallback` rewrites also stop as soon as the
+ * rewritten path resolves to something that can be served, which the caller
+ * signals with `shouldStop`. See
+ * https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/server/lib/router-utils/resolve-routes.ts#L863-L946
  *
  * @param event The request to rewrite
  * @param rewrites The configured rewrites for the phase
+ * @param shouldStop Called with the rewritten request after each match, return true to end the phase
  * @returns The rewritten request and the last matched rewrite metadata
  * @throws {TypeError} When a matched destination cannot be compiled
  */
-export function handleAllRewrites<T extends RewriteDefinition>(
+export async function handleAllRewrites<T extends RewriteDefinition>(
   event: InternalEvent,
   rewrites: T[],
-): ReturnType<typeof handleRewrites<T>> {
+  shouldStop?: (event: InternalEvent) => Promise<boolean> | boolean,
+): Promise<ReturnType<typeof handleRewrites<T>>> {
   let result: ReturnType<typeof handleRewrites<T>> = {
     internalEvent: event,
     __rewrite: undefined,
@@ -550,6 +553,7 @@ export function handleAllRewrites<T extends RewriteDefinition>(
     if (!rewriteResult.__rewrite) continue;
     result = rewriteResult;
     if (result.isExternalRewrite) break;
+    if (shouldStop && (await shouldStop(result.internalEvent))) break;
   }
   return result;
 }

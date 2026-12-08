@@ -1,4 +1,7 @@
-import { RoutesManifest } from "@opennextjs/aws/adapters/config/index.js";
+import {
+  PrerenderManifest,
+  RoutesManifest,
+} from "@opennextjs/aws/adapters/config/index.js";
 import routingHandler from "@opennextjs/aws/core/routingHandler.js";
 import type {
   InternalEvent,
@@ -23,7 +26,7 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
   AppPathRoutesManifest: {
     "/catalog/[group]/[category]/[item]/page":
       "/catalog/[group]/[category]/[item]",
-    "/[...slug]/page": "/[...slug]",
+    "/blog/[slug]/page": "/blog/[slug]",
   },
   PagesManifest: {},
   RoutesManifest: {
@@ -32,13 +35,16 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
     redirects,
     rewrites: { beforeFiles: [], afterFiles: [], fallback: [] },
     routes: {
-      static: [],
+      static: [
+        { page: "/about", regex: "^/about(?:/)?$" },
+        { page: "/admin", regex: "^/admin(?:/)?$" },
+      ],
       dynamic: [
         {
           page: "/catalog/[group]/[category]/[item]",
           regex: "^/catalog/([^/]+?)/([^/]+?)/([^/]+?)(?:/)?$",
         },
-        { page: "/[...slug]", regex: "^/(.+?)(?:/)?$" },
+        { page: "/blog/[slug]", regex: "^/blog/([^/]+?)(?:/)?$" },
       ],
     },
   },
@@ -93,7 +99,6 @@ describe("routingHandler", () => {
     expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/a");
     expect(result.resolvedRoutes).toEqual([
       { route: "/catalog/[group]/[category]/[item]", type: "app" },
-      { route: "/[...slug]", type: "app" },
     ]);
   });
 
@@ -101,7 +106,7 @@ describe("routingHandler", () => {
     "/catalog/new/missing/%5Bitem%5D",
     "/catalog/new/missing/[item]",
     "/catalog/new/%5Bcategory%5D/a",
-    "/%5B...slug%5D",
+    "/blog/%5Bslug%5D",
   ])(
     "routes a request with a dynamic segment placeholder value to the 404 page: %s",
     async (rawPath) => {
@@ -532,8 +537,148 @@ describe("routingHandler", () => {
     }
   });
 
-  // The dynamic catch-all route matches every path with at least one segment,
-  // so `/` is the only path that reaches the fallback phase.
+  // `beforeFiles` rewrites chain unconditionally, even when the rewritten path
+  // matches a route.
+  it("applies every matching beforeFiles rewrite, in order", async () => {
+    RoutesManifest.rewrites.beforeFiles.push(
+      { source: "/a", destination: "/blog/hello", regex: "^/a(?:/)?$" },
+      {
+        source: "/blog/hello",
+        destination: "/catalog/new/alpha/a",
+        regex: "^/blog/hello(?:/)?$",
+      },
+    );
+
+    try {
+      const result = (await routingHandler(
+        createEvent("/a"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/a");
+    } finally {
+      RoutesManifest.rewrites.beforeFiles.length = 0;
+    }
+  });
+
+  it.each([
+    ["a static route", "/about", "^/about(?:/)?$"],
+    ["a dynamic route", "/blog/hello", "^/blog/hello(?:/)?$"],
+  ])(
+    "stops the afterFiles rewrites at %s",
+    async (_matched, destination, destinationRegex) => {
+      RoutesManifest.rewrites.afterFiles.push(
+        { source: "/a", destination, regex: "^/a(?:/)?$" },
+        {
+          source: destination,
+          destination: "/catalog/new/alpha/a",
+          regex: destinationRegex,
+        },
+      );
+
+      try {
+        const result = (await routingHandler(
+          createEvent("/a"),
+          {},
+        )) as RoutingResult;
+
+        expect(result.internalEvent.rawPath).toBe(destination);
+      } finally {
+        RoutesManifest.rewrites.afterFiles.length = 0;
+      }
+    },
+  );
+
+  it("stops the afterFiles rewrites at a public file", async () => {
+    RoutesManifest.rewrites.afterFiles.push(
+      { source: "/a", destination: "/public.txt", regex: "^/a(?:/)?$" },
+      {
+        source: "/public.txt",
+        destination: "/catalog/new/alpha/a",
+        regex: "^/public\\.txt(?:/)?$",
+      },
+    );
+    const assetResult = {
+      type: "core",
+      statusCode: 200,
+      headers: {},
+      body: new ReadableStream(),
+      isBase64Encoded: false,
+    };
+
+    try {
+      const result = await routingHandler(createEvent("/a"), {
+        assetResolver: {
+          name: "test",
+          maybeGetAssetResult: async (event: InternalEvent) =>
+            event.rawPath === "/public.txt" ? assetResult : undefined,
+        },
+      });
+
+      expect(result).toBe(assetResult);
+    } finally {
+      RoutesManifest.rewrites.afterFiles.length = 0;
+    }
+  });
+
+  it("stops the afterFiles rewrites at the image optimizer", async () => {
+    RoutesManifest.rewrites.afterFiles.push(
+      { source: "/a", destination: "/_next/image", regex: "^/a(?:/)?$" },
+      {
+        source: "/_next/image",
+        destination: "/catalog/new/alpha/a",
+        regex: "^/_next/image(?:/)?$",
+      },
+    );
+    RoutesManifest.rewrites.fallback.push({
+      source: "/:path*",
+      destination: "/catalog/new/alpha/a",
+      regex: "^/((?:[^/]+?)(?:/(?:[^/]+?))*)?(?:/)?$",
+    });
+
+    try {
+      const result = (await routingHandler(
+        createEvent("/a"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/_next/image");
+    } finally {
+      RoutesManifest.rewrites.afterFiles.length = 0;
+      RoutesManifest.rewrites.fallback.length = 0;
+    }
+  });
+
+  // A `fallback: false` route that is not pregenerated resolves to nothing, so
+  // Next.js keeps evaluating the rewrites.
+  it("keeps applying rewrites after an unpregenerated fallback: false path", async () => {
+    RoutesManifest.rewrites.afterFiles.push(
+      { source: "/a", destination: "/blog/hello", regex: "^/a(?:/)?$" },
+      {
+        source: "/blog/hello",
+        destination: "/catalog/new/alpha/a",
+        regex: "^/blog/hello(?:/)?$",
+      },
+    );
+    Object.assign(PrerenderManifest.dynamicRoutes, {
+      "/blog/[slug]": { routeRegex: "^/blog/([^/]+?)(?:/)?$", fallback: false },
+    });
+
+    try {
+      const result = (await routingHandler(
+        createEvent("/a"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/a");
+    } finally {
+      RoutesManifest.rewrites.afterFiles.length = 0;
+      delete (PrerenderManifest.dynamicRoutes as Record<string, unknown>)[
+        "/blog/[slug]"
+      ];
+    }
+  });
+
   it("applies every matching fallback rewrite, in order", async () => {
     RoutesManifest.rewrites.fallback.push(
       { source: "/", destination: "/d", regex: "^/(?:/)?$" },
