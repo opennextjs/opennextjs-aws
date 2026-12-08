@@ -133,6 +133,25 @@ export function constructNextUrl(baseUrl: string, path: string) {
 }
 
 /**
+ * Returns the path without the basePath.
+ *
+ * A path outside of the basePath is returned as it is.
+ *
+ * @param path The path, with the basePath
+ * @returns The path without the basePath, `/` for the basePath itself
+ */
+export function removeBasePath(path: string): string {
+  const basePath = NextConfig.basePath;
+  if (!basePath) {
+    return path;
+  }
+  if (path === basePath) {
+    return "/";
+  }
+  return path.startsWith(`${basePath}/`) ? path.slice(basePath.length) : path;
+}
+
+/**
  *
  * @__PURE__
  */

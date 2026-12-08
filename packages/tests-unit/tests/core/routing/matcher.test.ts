@@ -25,6 +25,8 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
     "/api/app/route": "/api/app",
     "/app/page": "/app",
     "/catchAll/[...slug]/page": "/catchAll/[...slug]",
+    "/optional/[[...slug]]/page": "/optional/[[...slug]]",
+    "/page/[...all]/page": "/page/[...all]",
   },
   RoutesManifest: {
     version: 3,
@@ -45,12 +47,36 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
           namedRegex: "^/catchAll/(?<nxtPslug>.+?)(?:/)?$",
         },
         {
+          page: "/optional/[[...slug]]",
+          regex: "^/optional(?:/(.+?))?(?:/)?$",
+          routeKeys: {
+            nxtPslug: "nxtPslug",
+          },
+          namedRegex: "^/optional(?:/(?<nxtPslug>.+?))?(?:/)?$",
+        },
+        {
           page: "/page/catchAll/[...slug]",
           regex: "^/page/catchAll/(.+?)(?:/)?$",
           routeKeys: {
             nxtPslug: "nxtPslug",
           },
           namedRegex: "^/page/catchAll/(?<nxtPslug>.+?)(?:/)?$",
+        },
+        {
+          page: "/page/[slug]",
+          regex: "^/page/([^/]+?)(?:/)?$",
+          routeKeys: {
+            nxtPslug: "nxtPslug",
+          },
+          namedRegex: "^/page/(?<nxtPslug>[^/]+?)(?:/)?$",
+        },
+        {
+          page: "/page/[...all]",
+          regex: "^/page/(.+?)(?:/)?$",
+          routeKeys: {
+            nxtPall: "nxtPall",
+          },
+          namedRegex: "^/page/(?<nxtPall>.+?)(?:/)?$",
         },
       ],
       static: [
@@ -1967,6 +1993,138 @@ describe("handleFallbackFalse", () => {
     expect(response.event.url).toBe("https://on/404");
     expect(response.event.headers["x-invoke-status"]).toBe("404");
     expect(response.isISR).toBe(false);
+  });
+
+  describe("forwarded Server Actions", () => {
+    // `/catchAll/[...slug]` and `/page/[...all]` are App Router pages, `/page/[slug]` a Pages
+    // Router page that takes precedence over `/page/[...all]`
+    const fallbackFalseManifest = {
+      routes: {},
+      dynamicRoutes: {
+        "/catchAll/[...slug]": {
+          routeRegex: "^/catchAll/(.+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/catchAll/(.+?)\\.rsc$",
+        },
+        "/optional/[[...slug]]": {
+          routeRegex: "^/optional(?:/(.+?))?(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/optional(?:/(.+?))?\\.rsc$",
+        },
+        "/page/[slug]": {
+          routeRegex: "^/page/([^/]+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/_next/data/BUILD_ID/page/([^/]+?)\\.json$",
+        },
+        "/page/[...all]": {
+          routeRegex: "^/page/(.+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/page/(.+?)\\.rsc$",
+        },
+      },
+      preview: { previewModeId: "id" },
+    } satisfies PrerenderManifest;
+    const forwardedAction = {
+      "next-action": "abc",
+      "x-action-forwarded": "1",
+    };
+
+    it.each([
+      ["a path", "https://on/catchAll/_forwarded-action"],
+      [
+        "a catch-all path",
+        "https://on/catchAll/_forwarded-action/_forwarded-action",
+      ],
+      ["an optional catch-all path", "https://on/optional/_forwarded-action"],
+    ])("should not 404 a Server Action forwarded to %s", (_, url) => {
+      const event = createEvent({
+        url,
+        method: "POST",
+        headers: forwardedAction,
+      });
+
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+      expect(response.event).toBe(event);
+      expect(response.isISR).toBe(false);
+    });
+
+    it("should not 404 a forwarded Server Action with trailingSlash", () => {
+      NextConfig.trailingSlash = true;
+      const event = createEvent({
+        url: "https://on/catchAll/_forwarded-action/",
+        method: "POST",
+        headers: forwardedAction,
+      });
+
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+      expect(response.event).toBe(event);
+      expect(response.isISR).toBe(false);
+    });
+
+    it.each([
+      [
+        "a Server Action without x-action-forwarded",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "next-action": "abc" },
+      ],
+      [
+        "a Server Action with an empty x-action-forwarded header",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "next-action": "abc", "x-action-forwarded": "" },
+      ],
+      [
+        "a Server Action with a param value",
+        "/catchAll/missing",
+        "POST",
+        forwardedAction,
+      ],
+      [
+        "a Server Action with a param value after the placeholder",
+        "/catchAll/_forwarded-action/missing",
+        "POST",
+        forwardedAction,
+      ],
+      [
+        "a Server Action to an empty optional catch-all",
+        "/optional",
+        "POST",
+        forwardedAction,
+      ],
+      [
+        "a form",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "content-type": "application/x-www-form-urlencoded" },
+      ],
+      [
+        "a multipart form",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "content-type": "multipart/form-data; boundary=----x" },
+      ],
+      [
+        "a GET with a Server Action id",
+        "/catchAll/_forwarded-action",
+        "GET",
+        forwardedAction,
+      ],
+      [
+        "a Server Action to a Pages Router page before an App Router catch-all",
+        "/page/_forwarded-action",
+        "POST",
+        forwardedAction,
+      ],
+    ])("should 404 %s", (_, path, method, headers) => {
+      const event = createEvent({ url: `https://on${path}`, method, headers });
+
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+      expect(response.event.rawPath).toBe("/404");
+    });
   });
 
   it("should serve an encoded prerendered route with a trailing slash", () => {
