@@ -838,13 +838,10 @@ export function handleFallbackFalse(
   let localizedPath = routesAlreadyHaveLocale
     ? path
     : `/${NextConfig.i18n?.defaultLocale}${path}`;
-  // We need to remove the trailing slash if it exists
-  if (
-    // Not if localizedPath is "/" tho, because that would not make it find `isPregenerated` below since it would be try to match an empty string.
-    localizedPath !== "/" &&
-    NextConfig.trailingSlash &&
-    localizedPath.endsWith("/")
-  ) {
+  // Strip a non-root trailing slash before matching prerendered manifest keys
+  // (which never include one), regardless of `trailingSlash` (e.g. for
+  // `skipTrailingSlashRedirect` or rewrite destinations ending with `/`).
+  if (localizedPath !== "/" && localizedPath.endsWith("/")) {
     localizedPath = localizedPath.slice(0, -1);
   }
   const matchedStaticRoute = staticRouteMatcher(`${basePath}${localizedPath}`);

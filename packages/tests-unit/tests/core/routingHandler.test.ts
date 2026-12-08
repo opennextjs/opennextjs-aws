@@ -738,6 +738,41 @@ describe("routingHandler", () => {
     }
   });
 
+  it("stops afterFiles rewrites at a pregenerated fallback: false path with a trailing slash", async () => {
+    RoutesManifest.rewrites.afterFiles.push(
+      { source: "/a", destination: "/blog/valid/", regex: "^/a(?:/)?$" },
+      {
+        source: "/blog/valid",
+        destination: "/about",
+        regex: "^/blog/valid(?:/)?$",
+      },
+    );
+    Object.assign(PrerenderManifest.dynamicRoutes, {
+      "/blog/[slug]": { routeRegex: "^/blog/([^/]+?)(?:/)?$", fallback: false },
+    });
+    Object.assign(PrerenderManifest.routes, {
+      "/blog/valid": {},
+    });
+
+    try {
+      const result = (await routingHandler(
+        createEvent("/a"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/blog/valid/");
+      expect(result.isISR).toBe(true);
+    } finally {
+      RoutesManifest.rewrites.afterFiles.length = 0;
+      delete (PrerenderManifest.dynamicRoutes as Record<string, unknown>)[
+        "/blog/[slug]"
+      ];
+      delete (PrerenderManifest.routes as Record<string, unknown>)[
+        "/blog/valid"
+      ];
+    }
+  });
+
   it("stops fallback rewrites at a pregenerated fallback: false path and preserves isISR", async () => {
     RoutesManifest.rewrites.fallback.push(
       { source: "/d", destination: "/blog/valid", regex: "^/d(?:/)?$" },

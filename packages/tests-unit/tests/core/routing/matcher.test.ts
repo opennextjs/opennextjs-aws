@@ -2166,6 +2166,18 @@ describe("handleFallbackFalse", () => {
     expect(response.isISR).toBe(true);
   });
 
+  it("should serve a prerendered route with a trailing slash even when trailingSlash is false", () => {
+    NextConfig.trailingSlash = false;
+    const event = createEvent({
+      url: "https://on/learn/Finance%20101/bitcoin/",
+    });
+
+    const response = handleFallbackFalse(event, prerenderManifest);
+
+    expect(response.event).toBe(event);
+    expect(response.isISR).toBe(true);
+  });
+
   it("should serve an encoded prerendered route for the default locale", () => {
     NextConfig.i18n = { locales: ["en", "nl"], defaultLocale: "en" };
     const event = createEvent({
