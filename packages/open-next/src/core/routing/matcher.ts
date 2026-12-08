@@ -804,6 +804,10 @@ function isForwardedServerAction(
  * A path is pregenerated when its decoded form is a key of the prerender manifest routes.
  * The rewrite only applies when no other static or dynamic route can serve the path.
  *
+ * With i18n, the path may start with a locale (e.g. a localized rewrite destination), the default
+ * locale is assumed otherwise. The `fallback: false` route regexes and the App Router keys have no
+ * locale while the Pages Router keys do, so both the localized and unlocalized paths are checked.
+ *
  * A Server Action forwarded to an App Router page is not rewritten: Next.js runs it on a path
  * that is not pregenerated (see `isForwardedServerAction`).
  *
@@ -828,9 +832,6 @@ export function handleFallbackFalse(
   const prerenderedFallbackRoutes = Object.entries(dynamicRoutes).filter(
     ([, { fallback }]) => fallback === false,
   );
-  const routeFallback = prerenderedFallbackRoutes.some(([, { routeRegex }]) =>
-    getCompiledRegExp(routeRegex).test(path),
-  );
   const locales = NextConfig.i18n?.locales;
   const routesAlreadyHaveLocale =
     locales?.includes(path.split("/")[1]) ||
@@ -845,6 +846,18 @@ export function handleFallbackFalse(
   if (localizedPath !== "/" && localizedPath.endsWith("/")) {
     localizedPath = localizedPath.slice(0, -1);
   }
+  // `localizedPath` starts with a locale when i18n is used. The route regexes
+  // have no locale, nor do the App Router keys of the prerendered routes.
+  const localeEnd = localizedPath.indexOf("/", 1);
+  const unlocalizedPath =
+    locales === undefined
+      ? localizedPath
+      : localeEnd === -1
+        ? "/"
+        : localizedPath.slice(localeEnd);
+  const routeFallback = prerenderedFallbackRoutes.some(([, { routeRegex }]) =>
+    getCompiledRegExp(routeRegex).test(unlocalizedPath),
+  );
   const matchedStaticRoute = staticRouteMatcher(`${basePath}${localizedPath}`);
   const prerenderedFallbackRoutesName = prerenderedFallbackRoutes.map(
     ([name]) => name,
@@ -867,7 +880,9 @@ export function handleFallbackFalse(
   let isPregenerated = false;
   try {
     // The prerender manifest keys routes by their decoded path while rawPath is percent-encoded.
-    isPregenerated = Object.hasOwn(routes, decodePathParams(localizedPath));
+    isPregenerated = [localizedPath, unlocalizedPath].some((key) =>
+      Object.hasOwn(routes, decodePathParams(key)),
+    );
   } catch {
     // A malformed escape sequence cannot name a prerendered route.
   }
