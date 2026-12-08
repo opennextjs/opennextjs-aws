@@ -1,4 +1,5 @@
 import {
+  NextConfig,
   PrerenderManifest,
   RoutesManifest,
 } from "@opennextjs/aws/adapters/config/index.js";
@@ -646,6 +647,67 @@ describe("routingHandler", () => {
     } finally {
       RoutesManifest.rewrites.afterFiles.length = 0;
       RoutesManifest.rewrites.fallback.length = 0;
+    }
+  });
+
+  it("stops fallback rewrites at the image optimizer, including with basePath and trailing slash", async () => {
+    NextConfig.basePath = "/docs";
+    RoutesManifest.rewrites.fallback.push(
+      {
+        source: "/docs/img",
+        destination: "/docs/_next/image/",
+        regex: "^/docs/img(?:/)?$",
+      },
+      {
+        source: "/docs/_next/image",
+        destination: "/docs/about",
+        regex: "^/docs/_next/image(?:/)?$",
+      },
+    );
+
+    try {
+      const result = (await routingHandler(
+        createEvent("/docs/img"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/docs/_next/image/");
+    } finally {
+      RoutesManifest.rewrites.fallback.length = 0;
+      delete NextConfig.basePath;
+    }
+  });
+
+  it("does not treat /_next/image prefix lookalikes or paths outside basePath as the image optimizer", async () => {
+    NextConfig.basePath = "/docs";
+    RoutesManifest.rewrites.afterFiles.push(
+      {
+        source: "/docs/a",
+        destination: "/docs/_next/image-gallery",
+        regex: "^/docs/a(?:/)?$",
+      },
+      {
+        source: "/docs/_next/image-gallery",
+        destination: "/_next/image",
+        regex: "^/docs/_next/image-gallery(?:/)?$",
+      },
+      {
+        source: "/_next/image",
+        destination: "/about",
+        regex: "^/_next/image(?:/)?$",
+      },
+    );
+
+    try {
+      const result = (await routingHandler(
+        createEvent("/docs/a"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/about");
+    } finally {
+      RoutesManifest.rewrites.afterFiles.length = 0;
+      delete NextConfig.basePath;
     }
   });
 

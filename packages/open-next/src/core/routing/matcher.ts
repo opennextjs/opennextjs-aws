@@ -370,6 +370,7 @@ export function getNextConfigHeaders(
 
 /**
  * Applies the first matching rewrite to an internal request.
+ *
  * Use `handleAllRewrites` for the phases where Next.js keeps evaluating
  * rewrites after a match.
  *

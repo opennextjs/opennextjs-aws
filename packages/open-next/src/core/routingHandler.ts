@@ -5,6 +5,7 @@ import {
   PrerenderManifest,
   RoutesManifest,
 } from "config/index";
+import type { RewriteDefinition } from "types/next-types";
 import type {
   InternalEvent,
   InternalResult,
@@ -225,47 +226,49 @@ export default async function routingHandler(
     let isExternalRewrite = middlewareEventOrResult.isExternalRewrite ?? false;
     eventOrResult = middlewareEventOrResult;
 
-    // Next.js checks, after every `afterFiles` and `fallback` rewrite, whether the
-    // rewritten path resolves to something it can serve, and stops the phase as soon
-    // as it does. `beforeFiles` rewrites chain unconditionally.
+    // Next.js checks after each `afterFiles` and `fallback` match whether the
+    // rewritten path resolves to something it can serve, stopping the phase as
+    // soon as it does. `beforeFiles` rewrites chain unconditionally.
     // See https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/server/lib/router-utils/resolve-routes.ts#L934-L946
-    let stoppedAssetResult: InternalResult | undefined;
-    let stoppedAtNextImage = false;
-    const shouldStopRewrites = async (rewritten: InternalEvent) => {
-      if (rewritten.rawPath.startsWith("/_next/image")) {
-        stoppedAtNextImage = true;
-        return true;
-      }
-      const assetResult = await assetResolver?.maybeGetAssetResult?.(rewritten);
+    const applyCheckedRewrites = async (
+      currentEvent: InternalEvent,
+      rewrites: RewriteDefinition[],
+    ) => {
+      let assetResult: InternalResult | undefined;
+      const rewrite = await handleAllRewrites(
+        currentEvent,
+        rewrites,
+        async (rewritten) => {
+          if (isNextImageRoute(rewritten.rawPath)) {
+            return true;
+          }
+          assetResult = await assetResolver?.maybeGetAssetResult?.(rewritten);
+          if (assetResult) {
+            return true;
+          }
+          return matchesRoute(rewritten);
+        },
+      );
       if (assetResult) {
-        stoppedAssetResult = assetResult;
-        return true;
+        applyResponseHeaders(assetResult, nextConfigHeaders, middlewareHeaders);
       }
-      if (staticRouteMatcher(rewritten.rawPath).length > 0) {
-        return true;
-      }
-      if (dynamicRouteMatcher(rewritten.rawPath).length > 0) {
-        // A `fallback: false` route that is not pregenerated resolves to nothing,
-        // so Next.js keeps evaluating the rewrites and a later rule can still win.
-        const fallbackFalse = handleFallbackFalse(rewritten, PrerenderManifest);
-        return fallbackFalse.event === rewritten;
-      }
-      return false;
+      return { ...rewrite, assetResult };
     };
 
     if (!isExternalRewrite) {
-      // First rewrite to be applied
+      // `beforeFiles` rewrites chain unconditionally until an external rewrite.
       const beforeRewrite = await handleAllRewrites(
         eventOrResult,
         RoutesManifest.rewrites.beforeFiles,
       );
       eventOrResult = beforeRewrite.internalEvent;
       isExternalRewrite = beforeRewrite.isExternalRewrite;
-      // Check for matching public files after `beforeFiles` rewrites
+      // Check for matching public files after `beforeFiles` rewrites (Next.js
+      // checks `/_next/image` before public files).
       // See:
       // - https://nextjs.org/docs/app/api-reference/file-conventions/middleware#execution-order
       // - https://nextjs.org/docs/app/api-reference/config/next-config-js/rewrites
-      if (!isExternalRewrite) {
+      if (!isExternalRewrite && !isNextImageRoute(eventOrResult.rawPath)) {
         const assetResult =
           await assetResolver?.maybeGetAssetResult?.(eventOrResult);
         if (assetResult) {
@@ -278,62 +281,45 @@ export default async function routingHandler(
         }
       }
     }
-    const foundStaticRoute = staticRouteMatcher(eventOrResult.rawPath);
-    let isStaticRoute = !isExternalRewrite && foundStaticRoute.length > 0;
-
-    if (!(isStaticRoute || isExternalRewrite)) {
-      // Second rewrite to be applied
-      const afterRewrite = await handleAllRewrites(
-        eventOrResult,
-        RoutesManifest.rewrites.afterFiles,
-        shouldStopRewrites,
-      );
-      eventOrResult = afterRewrite.internalEvent;
-      isExternalRewrite = afterRewrite.isExternalRewrite;
-      if (stoppedAssetResult) {
-        applyResponseHeaders(
-          stoppedAssetResult,
-          nextConfigHeaders,
-          middlewareHeaders,
-        );
-        return stoppedAssetResult;
-      }
-      isStaticRoute =
-        !isExternalRewrite &&
-        staticRouteMatcher(eventOrResult.rawPath).length > 0;
-    }
-
-    const foundDynamicRoute = dynamicRouteMatcher(eventOrResult.rawPath);
-    const isDynamicRoute =
-      !isExternalRewrite &&
-      foundDynamicRoute.length > 0 &&
-      handleFallbackFalse(eventOrResult, PrerenderManifest).event ===
-        eventOrResult;
 
     if (
+      RoutesManifest.rewrites.afterFiles.length > 0 &&
       !(
-        isDynamicRoute ||
-        isStaticRoute ||
-        stoppedAtNextImage ||
-        isExternalRewrite
+        isExternalRewrite ||
+        isNextImageRoute(eventOrResult.rawPath) ||
+        staticRouteMatcher(eventOrResult.rawPath).length > 0
       )
     ) {
-      // Fallback rewrite to be applied
-      const fallbackRewrites = await handleAllRewrites(
+      // `afterFiles` rewrites run when no public file, image route, or static route matched.
+      const afterRewrite = await applyCheckedRewrites(
+        eventOrResult,
+        RoutesManifest.rewrites.afterFiles,
+      );
+      if (afterRewrite.assetResult) {
+        return afterRewrite.assetResult;
+      }
+      eventOrResult = afterRewrite.internalEvent;
+      isExternalRewrite = afterRewrite.isExternalRewrite;
+    }
+
+    if (
+      RoutesManifest.rewrites.fallback.length > 0 &&
+      !(
+        isExternalRewrite ||
+        isNextImageRoute(eventOrResult.rawPath) ||
+        matchesRoute(eventOrResult)
+      )
+    ) {
+      // `fallback` rewrites run when no public file, image route, static route, or servable dynamic route matched.
+      const fallbackRewrite = await applyCheckedRewrites(
         eventOrResult,
         RoutesManifest.rewrites.fallback,
-        shouldStopRewrites,
       );
-      eventOrResult = fallbackRewrites.internalEvent;
-      isExternalRewrite = fallbackRewrites.isExternalRewrite;
-      if (stoppedAssetResult) {
-        applyResponseHeaders(
-          stoppedAssetResult,
-          nextConfigHeaders,
-          middlewareHeaders,
-        );
-        return stoppedAssetResult;
+      if (fallbackRewrite.assetResult) {
+        return fallbackRewrite.assetResult;
       }
+      eventOrResult = fallbackRewrite.internalEvent;
+      isExternalRewrite = fallbackRewrite.isExternalRewrite;
     }
 
     let isISR = false;
@@ -350,11 +336,6 @@ export default async function routingHandler(
       isISR = fallbackResult.isISR;
     }
 
-    const isNextImageRoute = eventOrResult.rawPath.startsWith("/_next/image");
-
-    const isRouteFoundBeforeAllRewrites =
-      isStaticRoute || isDynamicRoute || isExternalRewrite;
-
     // Resolve against the final internal pathname after every rewrite phase.
     // These ordered matches are also the authoritative cache owner candidates.
     let resolvedRoutes: ResolvedRoute[] = [
@@ -362,15 +343,13 @@ export default async function routingHandler(
       ...dynamicRouteMatcher(eventOrResult.rawPath),
     ];
 
-    // If we still haven't found a route, we show the 404 page
-    // We need to ensure that rewrites are applied before showing the 404 page
+    // Show the 404 page when no route matched after all rewrite phases, or when
+    // the resolved path still contains an unreplaced dynamic segment placeholder.
     if (
       !(
-        isRouteFoundBeforeAllRewrites ||
-        isNextImageRoute ||
-        // We need to check again once all rewrites have been applied
-        staticRouteMatcher(eventOrResult.rawPath).length > 0 ||
-        dynamicRouteMatcher(eventOrResult.rawPath).length > 0
+        isExternalRewrite ||
+        isNextImageRoute(eventOrResult.rawPath) ||
+        resolvedRoutes.length > 0
       ) ||
       // Next.js versions before 16.4.5 treat a param whose value is its placeholder (e.g. `[slug]`) as unresolved.
       // Next.js receives both the rawPath and the URL pathname, which is normalized (e.g. dot segments).
@@ -451,6 +430,37 @@ export default async function routingHandler(
         : undefined,
     };
   }
+}
+
+/**
+ * Returns whether the event resolves to a static or dynamic Next.js route.
+ *
+ * A dynamic route with `fallback: false` that is not pregenerated resolves to
+ * nothing, so rewrite evaluation can keep going and a later rule can still win.
+ *
+ * @param event The internal request event
+ * @returns Whether a static or servable dynamic route matches the event
+ */
+function matchesRoute(event: InternalEvent): boolean {
+  return (
+    staticRouteMatcher(event.rawPath).length > 0 ||
+    (dynamicRouteMatcher(event.rawPath).length > 0 &&
+      handleFallbackFalse(event, PrerenderManifest).event === event)
+  );
+}
+
+/**
+ * Returns whether the path targets the Next.js image optimizer.
+ *
+ * Matches `${basePath}/_next/image` with an optional trailing slash, mirroring
+ * Next.js's filesystem check.
+ *
+ * @param path The request pathname
+ * @returns Whether the path targets `/_next/image` (with the configured `basePath`, if any)
+ */
+function isNextImageRoute(path: string): boolean {
+  const imagePath = `${NextConfig.basePath ?? ""}/_next/image`;
+  return path === imagePath || path === `${imagePath}/`;
 }
 
 /**
