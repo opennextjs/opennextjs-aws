@@ -1,9 +1,9 @@
 ---
-"@opennextjs/aws": patch
+"@opennextjs/aws": minor
 ---
 
-fix: cache `notFound: true` results of `getStaticProps`
+fix: serve cached 404 pages when `getStaticProps` returns `notFound: true`
 
-The cache handler used to delete the entry when Next.js stored a not found page, so every request re-ran `getStaticProps` and a `fallback: true` route served the fallback shell instead of the 404 page.
+Previously, Pages Router routes returning `{ notFound: true }` from `getStaticProps` were not cached, causing every repeat request to re-run `getStaticProps` and `fallback: true` routes to serve the fallback shell instead of a 404. These 404 responses are now cached and revalidated like with `next start`.
 
-The not found result is now stored as a `{ type: "notFound" }` entry, with its lifetime, and served by Next.js as a cached 404 like with `next start`. Once its `revalidate` has passed, it is treated as a miss so that `getStaticProps` runs again before responding. Custom incremental cache overrides that inspect the entry `type` need to handle this new type.
+Note for custom incremental cache overrides: these entries are stored with a new `type: "notFound"`. Overrides that only store and return the value as-is need no change, overrides that inspect the entry `type` should handle it.

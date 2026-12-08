@@ -262,9 +262,11 @@ export default class Cache {
       });
 
       const store = globalThis.__openNextAls.getStore();
-      if (store) {
+      if (store && store.lastModified === undefined) {
         // The sentinel is kept as is in the store so that the revalidation queue keeps
         // deduplicating every stale request for the same path. The queue gets the real time.
+        // Only the first cache hit of a request is recorded: a subsequent read (e.g. a custom
+        // `/404` page rendered for a cached `notFound` entry) must not overwrite it.
         store.lastModified = _isStale ? 1 : _lastModified;
         store.entryLastModified = _lastModified;
       }
@@ -371,17 +373,8 @@ export default class Cache {
         } as CacheHandlerValue;
       }
       if (cacheData?.type === "notFound") {
-        // A stale not found is reported as a miss, so that Next.js re-runs `getStaticProps`
-        // before responding. Served stale, the 404 page would replace the `STALE` cache status
-        // with its own and the revalidation would never be triggered. This is the staleness
-        // check of Next.js, against the same `lastModified` and lifetime it is given.
-        if (
-          typeof _cacheControl?.revalidate === "number" &&
-          _lastModified + _cacheControl.revalidate * 1000 < Date.now()
-        ) {
-          return null;
-        }
-        // Next.js serves an entry with a `null` value as a cached not found.
+        // Next.js serves an entry with a `null` value as a cached not found and
+        // applies its normal staleness checks to it.
         return {
           lastModified: _lastModified,
           cacheControl: _cacheControl,

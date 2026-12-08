@@ -173,3 +173,24 @@ describe("OpenNextNodeResponse destroy", () => {
     consoleError.mockRestore();
   });
 });
+
+describe("OpenNextNodeResponse setHeader", () => {
+  it("preserves x-nextjs-cache: STALE when overwritten on the same response", () => {
+    const { res } = setup();
+
+    res.setHeader("x-nextjs-cache", "STALE");
+    // Simulates a custom `/404` page with `getStaticProps` setting its own status
+    res.setHeader("x-nextjs-cache", "HIT");
+
+    expect(res.getHeader("x-nextjs-cache")).toBe("STALE");
+  });
+
+  it("replaces non-STALE x-nextjs-cache values normally", () => {
+    const { res } = setup();
+
+    res.setHeader("x-nextjs-cache", "MISS");
+    res.setHeader("x-nextjs-cache", "HIT");
+
+    expect(res.getHeader("x-nextjs-cache")).toBe("HIT");
+  });
+});
