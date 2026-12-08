@@ -116,4 +116,31 @@ test.describe("Rewrite", () => {
     );
     expect(blocked.status()).toBe(404);
   });
+
+  test("[routing parity] stops the rewrites at a prerendered fallback: false page", async ({
+    page,
+  }) => {
+    const response = await page.goto("/rewrite-chain-prerendered/?chain=1");
+
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("h1")).toHaveText("Static Fallback Page");
+    await expect(page.getByTestId("slug")).toHaveText("fallback");
+  });
+
+  test("[routing parity] continues the rewrites past a fallback: false page that is not prerendered", async ({
+    page,
+  }) => {
+    const response = await page.goto("/rewrite-chain-not-prerendered/?chain=1");
+
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("h1")).toHaveText("SSR");
+  });
+
+  test("[routing parity] serves the 404 page for a rewrite to a fallback: false page that is not prerendered", async ({
+    request,
+  }) => {
+    const response = await request.get("/rewrite-chain-not-prerendered/");
+
+    expect(response.status()).toBe(404);
+  });
 });
