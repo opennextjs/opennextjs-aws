@@ -27,6 +27,7 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
   AppPathRoutesManifest: {
     "/catalog/[group]/[category]/[item]/page":
       "/catalog/[group]/[category]/[item]",
+    "/catalog/[...slug]/page": "/catalog/[...slug]",
     "/blog/[slug]/page": "/blog/[slug]",
   },
   PagesManifest: {},
@@ -45,6 +46,7 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
           page: "/catalog/[group]/[category]/[item]",
           regex: "^/catalog/([^/]+?)/([^/]+?)/([^/]+?)(?:/)?$",
         },
+        { page: "/catalog/[...slug]", regex: "^/catalog/(.+?)(?:/)?$" },
         { page: "/blog/[slug]", regex: "^/blog/([^/]+?)(?:/)?$" },
       ],
     },
@@ -100,6 +102,7 @@ describe("routingHandler", () => {
     expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/a");
     expect(result.resolvedRoutes).toEqual([
       { route: "/catalog/[group]/[category]/[item]", type: "app" },
+      { route: "/catalog/[...slug]", type: "app" },
     ]);
   });
 
@@ -107,6 +110,7 @@ describe("routingHandler", () => {
     "/catalog/new/missing/%5Bitem%5D",
     "/catalog/new/missing/[item]",
     "/catalog/new/%5Bcategory%5D/a",
+    "/catalog/%5B...slug%5D",
     "/blog/%5Bslug%5D",
   ])(
     "routes a request with a dynamic segment placeholder value to the 404 page: %s",
@@ -870,6 +874,31 @@ describe("routingHandler", () => {
     }
   });
 
+  it("skips fallback rewrites when afterFiles lands on a static route", async () => {
+    RoutesManifest.rewrites.afterFiles.push({
+      source: "/a",
+      destination: "/about",
+      regex: "^/a(?:/)?$",
+    });
+    RoutesManifest.rewrites.fallback.push({
+      source: "/about",
+      destination: "/catalog/new/alpha/a",
+      regex: "^/about(?:/)?$",
+    });
+
+    try {
+      const result = (await routingHandler(
+        createEvent("/a"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/about");
+    } finally {
+      RoutesManifest.rewrites.afterFiles.length = 0;
+      RoutesManifest.rewrites.fallback.length = 0;
+    }
+  });
+
   it("applies every matching fallback rewrite, in order", async () => {
     RoutesManifest.rewrites.fallback.push(
       { source: "/", destination: "/d", regex: "^/(?:/)?$" },
@@ -887,6 +916,66 @@ describe("routingHandler", () => {
       )) as RoutingResult;
 
       expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/a");
+    } finally {
+      RoutesManifest.rewrites.fallback.length = 0;
+    }
+  });
+
+  it.each([
+    ["a static route", "/about", "^/about(?:/)?$"],
+    ["a dynamic route", "/blog/hello", "^/blog/hello(?:/)?$"],
+  ])(
+    "stops the fallback rewrites at %s",
+    async (_matched, destination, destinationRegex) => {
+      RoutesManifest.rewrites.fallback.push(
+        { source: "/d", destination, regex: "^/d(?:/)?$" },
+        {
+          source: destination,
+          destination: "/catalog/new/alpha/a",
+          regex: destinationRegex,
+        },
+      );
+
+      try {
+        const result = (await routingHandler(
+          createEvent("/d"),
+          {},
+        )) as RoutingResult;
+
+        expect(result.internalEvent.rawPath).toBe(destination);
+      } finally {
+        RoutesManifest.rewrites.fallback.length = 0;
+      }
+    },
+  );
+
+  it("stops the fallback rewrites at a public file", async () => {
+    RoutesManifest.rewrites.fallback.push(
+      { source: "/d", destination: "/public.txt", regex: "^/d(?:/)?$" },
+      {
+        source: "/public.txt",
+        destination: "/catalog/new/alpha/a",
+        regex: "^/public\\.txt(?:/)?$",
+      },
+    );
+    const assetResult = {
+      type: "core",
+      statusCode: 200,
+      headers: {},
+      body: new ReadableStream(),
+      isBase64Encoded: false,
+    };
+
+    try {
+      const result = await routingHandler(createEvent("/d"), {
+        assetResolver: {
+          name: "test",
+          maybeGetAssetResult: async (event: InternalEvent) =>
+            event.rawPath === "/public.txt" ? assetResult : undefined,
+        },
+      });
+
+      expect(result).toBe(assetResult);
     } finally {
       RoutesManifest.rewrites.fallback.length = 0;
     }

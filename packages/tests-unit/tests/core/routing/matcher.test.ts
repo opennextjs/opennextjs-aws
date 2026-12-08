@@ -978,7 +978,7 @@ describe("case-insensitive route matching", () => {
 });
 
 describe("handleRewrites", () => {
-  it("should not rewrite with empty rewrites", async () => {
+  it("should not rewrite with empty rewrites", () => {
     const event = createEvent({
       url: "https://on/foo?hello=world",
     });
