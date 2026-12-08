@@ -34,6 +34,9 @@ const middleMatch = getMiddlewareMatch(
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
+// Internal header set by `NextResponse` when `response.cookies` is modified.
+const MIDDLEWARE_SET_COOKIE_HEADER = "x-middleware-set-cookie";
+
 type Middleware = (request: Request) => Response | Promise<Response>;
 type MiddlewareLoader = () => Promise<{ default: Middleware }>;
 
@@ -45,7 +48,19 @@ function defaultMiddlewareLoader() {
 /**
  * Runs matching Next.js middleware and applies its routing result.
  *
+ * With i18n, a path without a locale is matched with both the default locale, as in Next.js,
+ * and the locale preferred by the visitor, which is the one of the URL passed to the middleware.
+ *
  * Middleware request-header overrides are normalized and filtered to Next.js's allowlist.
+ *
+ * Next.js internal headers are never exposed on the response.
+ * `x-middleware-set-cookie` is only forwarded on the request headers of the returned `MiddlewareEvent`,
+ * regardless of the allowlist.
+ *
+ * A response with a redirect status and a `location` header is returned as a redirect,
+ * even for `NextResponse.next()` or an internal `NextResponse.rewrite()`, as in Next.js.
+ * A non-200 status on `NextResponse.next()` or an internal `NextResponse.rewrite()` is
+ * preserved in `rewriteStatusCode`.
  *
  * @param internalEvent The internal request event.
  * @param initialSearch The initial query string received by the handler.
@@ -70,21 +85,26 @@ export async function handleMiddleware(
   )
     return internalEvent;
 
-  // We only need the normalizedPath to check if the middleware should run
+  // Localized with the preferred locale and passed to the middleware.
   const normalizedPath = localizePath(internalEvent);
-  let decodedPath: string | undefined;
-  try {
-    decodedPath = decodeURIComponent(normalizedPath);
-  } catch {
-    // An invalid encoding cannot provide a decoded pathname to match.
-  }
-  // Next.js also tries the decoded pathname for matching, while preserving the
-  // encoded pathname in the request passed to middleware.
-  const hasMatch = middleMatch.some(
-    (r) =>
-      r.test(normalizedPath) ||
-      (decodedPath !== undefined && r.test(decodedPath)),
-  );
+  // Next.js matches with the default locale; the preferred one is also tried as later routing uses it.
+  const matchPaths = new Set([
+    normalizedPath,
+    localizePath(internalEvent, "default"),
+  ]);
+  const hasMatch = [...matchPaths].some((path) => {
+    let decodedPath: string | undefined;
+    try {
+      decodedPath = decodeURIComponent(path);
+    } catch {
+      // An invalid encoding cannot provide a decoded pathname to match.
+    }
+    // Next.js also tries the decoded pathname for matching, while preserving the
+    // encoded pathname in the request passed to middleware.
+    return middleMatch.some(
+      (r) => r.test(path) || (decodedPath !== undefined && r.test(decodedPath)),
+    );
+  });
   if (!hasMatch) return internalEvent;
 
   const initialUrl = new URL(normalizedPath, internalEvent.url);
@@ -134,13 +154,17 @@ export async function handleMiddleware(
   const responseHeaders = result.headers as Headers;
   const reqHeaders: Record<string, string> = {};
   const resHeaders: Record<string, string | string[]> = {};
+  let middlewareSetCookie: string | undefined;
 
   // These are internal headers used by Next.js, we don't want to expose them to the client
   // NOTE: keys must be in lowercase to match the normalized header keys.
+  // See `resolve-routes.ts` in Next.js for the headers it drops from the middleware response.
   const filteredHeaders = [
     "x-middleware-override-headers",
     "x-middleware-next",
     "x-middleware-rewrite",
+    "x-middleware-redirect",
+    "x-middleware-refresh",
     // We need to drop `content-encoding` because it will be decoded
     "content-encoding",
   ];
@@ -154,6 +178,13 @@ export async function handleMiddleware(
       reqHeaders[k] = value;
     } else {
       if (filteredHeaders.includes(normalizedKey)) return;
+      // `x-middleware-set-cookie` holds a copy of the cookies set by the middleware,
+      // including the `HttpOnly` ones. It must never be sent to the client.
+      // It is only forwarded on the request (see below) so that `cookies().get()` sees them.
+      if (normalizedKey === MIDDLEWARE_SET_COOKIE_HEADER) {
+        middlewareSetCookie = value;
+        return;
+      }
       // Headers.forEach folds same-name headers; use getSetCookie() below instead.
       if (normalizedKey === "set-cookie") return;
       if (REDIRECTS.has(statusCode) && normalizedKey === "location") {
@@ -190,6 +221,11 @@ export async function handleMiddleware(
       .map(([key, value]) => [key.toLowerCase(), value] as const)
       .filter(([key]) => !overriddenHeaders || overriddenHeaders.has(key)),
   );
+  // Next.js forwards `x-middleware-set-cookie` after applying the override allowlist,
+  // so it is never filtered out (see `resolve-routes.ts`).
+  if (middlewareSetCookie !== undefined) {
+    newHeaders[MIDDLEWARE_SET_COOKIE_HEADER] = middlewareSetCookie;
+  }
 
   // If the middleware returned a Rewrite, set the `url` to the pathname of the rewrite
   // NOTE: the header was added to `req` from above
@@ -215,9 +251,17 @@ export async function handleMiddleware(
     }
   }
 
-  // If the middleware wants to directly return a response (i.e. not using `NextResponse.next()` or `NextResponse.rewrite()`)
-  // we return the response directly
-  if (!rewriteUrl && !responseHeaders.get("x-middleware-next")) {
+  // Return the response directly when the middleware uses neither `next()` nor `rewrite()`,
+  // or when it sets a redirect status and a `location` header on `next()` or an internal rewrite.
+  // External rewrites are proxied first (see `resolve-routes.ts` in Next.js).
+  const isRedirect =
+    !isExternalRewrite &&
+    REDIRECTS.has(statusCode) &&
+    Boolean(responseHeaders.get("location"));
+  if (
+    isRedirect ||
+    (!rewriteUrl && !responseHeaders.get("x-middleware-next"))
+  ) {
     // transfer response body to res
     const body = (result.body as ReadableStream) ?? emptyReadableStream();
 
@@ -243,6 +287,6 @@ export async function handleMiddleware(
     remoteAddress: internalEvent.remoteAddress,
     isExternalRewrite,
     rewriteStatusCode:
-      rewriteUrl && !isExternalRewrite ? statusCode : undefined,
+      !isExternalRewrite && statusCode !== 200 ? statusCode : undefined,
   } satisfies MiddlewareEvent;
 }

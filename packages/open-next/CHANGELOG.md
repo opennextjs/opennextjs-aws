@@ -1,5 +1,232 @@
 # open-next
 
+## 4.2.2
+
+### Patch Changes
+
+- [#1375](https://github.com/opennextjs/opennextjs-aws/pull/1375) [`d8ba25c`](https://github.com/opennextjs/opennextjs-aws/commit/d8ba25c61e918e9825a0942cdceef115c1285bfa) Thanks [@dhananjay6561](https://github.com/dhananjay6561)! - fix: read the request cookies correctly with the `aws-apigw-v1`, `aws-apigw-v2` and `aws-cloudfront` converters
+
+  With these converters, the cookie `has`/`missing` conditions and the `NEXT_LOCALE` cookie now work as they do with `next start`. With `aws-apigw-v1` and `aws-cloudfront`, a request sending its cookies in several `Cookie` headers no longer loses some of them.
+
+- [#1356](https://github.com/opennextjs/opennextjs-aws/pull/1356) [`6e32abd`](https://github.com/opennextjs/opennextjs-aws/commit/6e32abd6960f0b709542589f8d7701f8406827af) Thanks [@afgoulart](https://github.com/afgoulart)! - fix: match `redirects` and `headers` case-insensitively
+
+  As with Next.js, the `headers()` and `redirects()` of `next.config` now match paths case-insensitively (e.g. `/About` matches `/about`), unless `experimental.caseSensitiveRoutes` is enabled.
+
+- [#1359](https://github.com/opennextjs/opennextjs-aws/pull/1359) [`86dd247`](https://github.com/opennextjs/opennextjs-aws/commit/86dd247e23942ece31f118622e896b4f2736178a) Thanks [@sustinbebustin](https://github.com/sustinbebustin)! - fix(express-dev): include the port in `__NEXT_PRIVATE_ORIGIN`
+
+  The origin was built from `req.hostname`, which does not include the port. Requests sent by Next to its own origin (i.e. a forwarded Server Action) failed locally with `ECONNREFUSED`. The origin now uses the port the server listens on.
+
+- [#1359](https://github.com/opennextjs/opennextjs-aws/pull/1359) [`86dd247`](https://github.com/opennextjs/opennextjs-aws/commit/86dd247e23942ece31f118622e896b4f2736178a) Thanks [@sustinbebustin](https://github.com/sustinbebustin)! - fix: serve the 404 page for the paths that a `fallback: false` route does not prerender with a `basePath`
+
+  With a `basePath`, the paths that a `fallback: false` route (or a `dynamicParams = false` page) does not prerender were rendered instead of being sent to the 404 page.
+
+- [#1359](https://github.com/opennextjs/opennextjs-aws/pull/1359) [`86dd247`](https://github.com/opennextjs/opennextjs-aws/commit/86dd247e23942ece31f118622e896b4f2736178a) Thanks [@sustinbebustin](https://github.com/sustinbebustin)! - fix: run Server Actions forwarded to a dynamic route
+
+  A Server Action posted to a page that does not bundle it is forwarded by Next to a page that does, using the route pattern as the path (i.e. `/items/[id]/edit`). That request never reached the action: Lambda function URLs answer `400` to a path containing literal brackets and, since 4.1.15, the routing layer sends a path containing a dynamic segment placeholder to the 404 page. The client received "An unexpected response was received from the server" or "Failed to find Server Action".
+
+  The dynamic segments of the forwarded path are now replaced by `_forwarded-action` (i.e. `/items/_forwarded-action/edit`). This also works for:
+
+  - catch-all routes shadowed by a dynamic sibling (i.e. `/docs/[...slug]` next to `/docs/[id]`),
+  - routes with `dynamicParams = false`,
+  - apps with `trailingSlash: true`.
+
+  A request is forwarded only once, as in Next.js 16.3+. The build warns about the pages that a forwarded Server Action can not reach.
+
+  Middleware sees `_forwarded-action` in the dynamic segments of the forwarded request, where Next.js passes the route pattern (i.e. `[id]`).
+
+- [#1378](https://github.com/opennextjs/opennextjs-aws/pull/1378) [`af4c4d8`](https://github.com/opennextjs/opennextjs-aws/commit/af4c4d881d86322f23cd97c40f02db3a6b85c9d9) Thanks [@shosei1121](https://github.com/shosei1121)! - fix: install the function dependencies (e.g. `sharp`) when building on Windows, and improve the error when the install fails
+
+- [#1384](https://github.com/opennextjs/opennextjs-aws/pull/1384) [`ce0cb8a`](https://github.com/opennextjs/opennextjs-aws/commit/ce0cb8a31a2e57a257ae4997092caa7ce6fa1bd6) Thanks [@vicb](https://github.com/vicb)! - fix: support Next.js 16.5 in the image optimization function
+
+  The `@next/safe-image-optimization` package is no longer bundled, which fixes the build. The function still uses `sharp`; `experimental.imgOptSafeMode` is not supported.
+  The calls to `fetchInternalImage` and `imageOptimizer` are updated for their new Next.js 16.5 signatures.
+
+- [#1385](https://github.com/opennextjs/opennextjs-aws/pull/1385) [`db318d9`](https://github.com/opennextjs/opennextjs-aws/commit/db318d9bc3628823015347771d732bf41742e870) Thanks [@vicb](https://github.com/vicb)! - fix: keep the `fetch` and `unstable_cache` entries during an ISR revalidation with Next.js 16.5
+
+  Next.js 16.5 moved the on-demand revalidation check from the `fetch` and `unstable_cache` call sites to `IncrementalCache#get`, which the `patch-*-for-isr` patches did not cover. Every ISR revalidation regenerated those entries.
+
+- [#1380](https://github.com/opennextjs/opennextjs-aws/pull/1380) [`1a6e050`](https://github.com/opennextjs/opennextjs-aws/commit/1a6e0506ba537ded2cd6a2b02c3b0eb4ec8b7b32) Thanks [@vicb](https://github.com/vicb)! - fix: keep the `use cache` and `unstable_cache` entries during an ISR revalidation
+
+  The background revalidation of an ISR page regenerated every `use cache` entry of the page, not only the expired ones:
+
+  - with Next.js 16.2 and later,
+  - with webpack, when `use cache` is bundled in the page instead of a shared chunk.
+
+  It also regenerated every `unstable_cache` entry with webpack, when `unstable_cache` is bundled in the page instead of a shared chunk.
+
+## 4.2.1
+
+### Patch Changes
+
+- [#1371](https://github.com/opennextjs/opennextjs-aws/pull/1371) [`010cb95`](https://github.com/opennextjs/opennextjs-aws/commit/010cb95690d6cbc4594d7bbfa109dd78fd70cfe1) Thanks [@vicb](https://github.com/vicb)! - fix: run the middleware and apply the `next.config` routes for every request of an app using `i18n`
+
+  A middleware `matcher` and the `headers()`, `redirects()` and `rewrites()` of `next.config` were skipped for some requests of an app using `i18n`:
+
+  - with a `basePath`, for the requests under the basePath;
+  - with a locale that has uppercase letters (e.g. `en-US`), for the paths starting with that locale (e.g. `/en-US/page`);
+  - for a middleware `matcher` targeting the default locale only (e.g. `/en/page/:path*` with `locale: false`), when the `NEXT_LOCALE` cookie or the `Accept-Language` header selects another locale (the middleware only).
+
+  They now apply as they do with `next start`. Check that they behave as expected: they did not run on OpenNext before.
+
+  A middleware without a `matcher` might need to be updated. For the visitors whose `NEXT_LOCALE` cookie or `Accept-Language` header selects a locale other than the default one, `request.nextUrl.pathname` included the basePath or a locale. It is now the path without them (e.g. `/page`), as for the other visitors:
+
+  - With a `basePath` (e.g. `/docs`), `request.nextUrl.basePath` was `""` and `pathname` was `/docs/page`. A check on `/docs/page` no longer matches, compare with `/page`. A URL built from `request.nextUrl` (e.g. `clone()`) now keeps the basePath: `/docs/fr/other` instead of `/fr/other`.
+  - For a URL starting with a locale that has uppercase letters (e.g. `/en-US/page`), `pathname` was `/en-US/page` and `locale` the visitor's locale. They are now `/page` and `en-US`.
+
+  With a `basePath`, `request.nextUrl.locale` is now always the default locale for an API route, as it is without a basePath.
+
+  A rewrite to an API route now also works for a locale that starts with another locale (e.g. `en-US` and `en`), and the domains of `i18n.domains` are detected when the `Host` header has a port or uppercase letters.
+
+- [#1369](https://github.com/opennextjs/opennextjs-aws/pull/1369) [`96a920c`](https://github.com/opennextjs/opennextjs-aws/commit/96a920c12282d3807a3d1698ceb2db7d8286bd49) Thanks [@vicb](https://github.com/vicb)! - fix: require a path separator after the buildId in `/_next/data` requests
+
+  A request is handled as a data request only when its path starts with `<basePath>/_next/data/<buildId>/`. Any other path under `<basePath>/_next/data/` now gets a 404, including with a basePath.
+
+  The rewritten data request URL is also built from the original origin so that the path can never change it.
+
+- [#1364](https://github.com/opennextjs/opennextjs-aws/pull/1364) [`ebb88ab`](https://github.com/opennextjs/opennextjs-aws/commit/ebb88abb2c8f0edece6efb7d50a1a7d4ec8a5847) Thanks [@vicb](https://github.com/vicb)! - fix: respond with a 500 when the body stream errors before its first chunk
+
+  A route returning a stream that errored before its first chunk (e.g. an aborted or timed out `fetch` body) never got a response: streaming wrappers hung until a timeout and non-streaming wrappers returned an empty 200.
+
+  An empty, non-cacheable 500 is now returned.
+
+- [#1363](https://github.com/opennextjs/opennextjs-aws/pull/1363) [`7d7d05f`](https://github.com/opennextjs/opennextjs-aws/commit/7d7d05f0ef1963fc3e7f707f5b47fba689c897a4) Thanks [@vicb](https://github.com/vicb)! - fix: answer a 500 when the response head can not be written in the `node` and `express-dev` wrappers
+
+  A response with an invalid header, e.g. a Pages API route setting a header value containing a newline before `res.send()`, was never answered: `TypeError [ERR_INVALID_CHAR]: Invalid character in header content` was logged and the request stayed pending until the client gave up. It is now answered with a 500 that keeps the headers set before the invalid one, like `next start` does.
+
+- [#1370](https://github.com/opennextjs/opennextjs-aws/pull/1370) [`c1019d3`](https://github.com/opennextjs/opennextjs-aws/commit/c1019d37d8db300d7d4b67bef92f00eddc9b5eb4) Thanks [@vicb](https://github.com/vicb)! - fix: match the middleware against the normalized pathname
+
+  The request path is normalized with the URL parser before routing, as Next.js 16 does: dot segments (`..`, `%2e%2e`, ...) are resolved, a raw backslash is handled as a slash, and tabs, new lines and a raw `#fragment` are removed. The middleware, `headers()` and `redirects()` then apply to the path that is served.
+
+  - A path ending with a dot segment (e.g. `/page/.`) gets the trailing slash redirect.
+  - A data request whose page path is not normalized once `.json` is removed (e.g. `/_next/data/<buildId>/page/..json`) is answered with a 404.
+  - A data request redirected to its page because of a trailing slash no longer keeps the internal `__nextDataReq` query parameter in the location, and a query containing a second `?` is no longer cut.
+
+  No change is required in application code.
+
+## 4.2.0
+
+### Minor Changes
+
+- [#1349](https://github.com/opennextjs/opennextjs-aws/pull/1349) [`c4f9162`](https://github.com/opennextjs/opennextjs-aws/commit/c4f91620ea78bb17a12d9db1a5ef8ee07e9e1b62) Thanks [@nicholas-c](https://github.com/nicholas-c)! - feat: add the `aws-web-function` wrapper for AWS Lambda Web Functions
+
+  A Web Function runs an HTTP server that Lambda routes requests to, so there is no event handler or API Gateway in front of it. The wrapper is the `node` wrapper (use it with the `node` converter) that binds the host and port in `AWS_LAMBDA_HTTP_ENDPOINT`, falling back to `PORT` outside a Web Function, and provides `waitUntil` so deferred work such as revalidation messages is awaited. A failing request is answered with a 500 instead of crashing the server, and on `SIGTERM` the wrapper waits up to 800ms for in-flight `waitUntil` work before exiting, within the 1 second Lambda allows.
+
+  ```ts
+  export default {
+    default: {
+      override: {
+        wrapper: "aws-web-function",
+        converter: "node",
+      },
+    },
+  };
+  ```
+
+### Patch Changes
+
+- [#1361](https://github.com/opennextjs/opennextjs-aws/pull/1361) [`0eeaf1b`](https://github.com/opennextjs/opennextjs-aws/commit/0eeaf1b5a5b1ed880048534947fce3a3758c19a1) Thanks [@vicb](https://github.com/vicb)! - fix: honor `dangerous.disableTagCache` when reading `"use cache"` entries
+
+  The composable cache handler checked the tag cache even when it was disabled, so a failing tag cache backend turned a cache hit into a miss. The tag cache is no longer checked when `dangerous.disableTagCache` is set.
+
+- [#1349](https://github.com/opennextjs/opennextjs-aws/pull/1349) [`c4f9162`](https://github.com/opennextjs/opennextjs-aws/commit/c4f91620ea78bb17a12d9db1a5ef8ee07e9e1b62) Thanks [@nicholas-c](https://github.com/nicholas-c)! - fix: answer a request that fails in the `node` wrapper with a 500
+
+  A failure while converting or handling a request was an unhandled rejection, which crashed the server and every concurrent request. The `node` and `aws-web-function` wrappers now share one server implementation that answers 500, or destroys the response once its headers were sent.
+
+- [#1350](https://github.com/opennextjs/opennextjs-aws/pull/1350) [`2929f42`](https://github.com/opennextjs/opennextjs-aws/commit/2929f42119ee9a4fc58ef3facf24fb75a939b73f) Thanks [@tbarisic](https://github.com/tbarisic)! - fix: queue one revalidation per stale cache entry
+
+  The deduplication id of a revalidation message included a hash of the response body, so a document request, an RSC request and each segment prefetch of the same stale entry all queued their own revalidation.
+
+- [#1193](https://github.com/opennextjs/opennextjs-aws/pull/1193) [`ef78454`](https://github.com/opennextjs/opennextjs-aws/commit/ef7845463de5af0323ebd1458dc80d52e99ab984) Thanks [@conico974](https://github.com/conico974)! - feat: add an experimental `onTagCacheResult` callback to the entries returned by the incremental cache
+
+  The callback and its `TagCacheResult` type are experimental: they may change in a minor or patch release.
+
+  An incremental cache can set `onTagCacheResult` on an entry returned by `get`. OpenNext calls it once the tag verdict is known, even when tag checks are skipped. The callback receives `hasBeenRevalidated`, `isStaleFromTag` and, from the cache interceptor, `isStaleFromTime`.
+  As the callback is attached to the entry, the verdict always applies to that read, even when a key is read several times concurrently.
+  It allows e.g. a regional cache to only be populated with entries that are neither revalidated nor stale.
+  Errors thrown by the callback are logged and do not affect how the entry is used.
+
+  The cache interceptor computes `isStaleFromTime` once before invoking the callback. The response headers and revalidation queue use that same timing snapshot, even if the callback changes the entry’s `revalidate` interval.
+
+  The `x-next-cache-tags` header is no longer removed from the cached value when its tags are read.
+
+## 4.1.16
+
+### Patch Changes
+
+- [#1233](https://github.com/opennextjs/opennextjs-aws/pull/1233) [`50e1b39`](https://github.com/opennextjs/opennextjs-aws/commit/50e1b39dc1fffbe3f1f553754e7da956086e96d9) Thanks [@laiskajoonas](https://github.com/laiskajoonas)! - fix: match `fallback: false` routes against the decoded pathname
+
+  A prerendered page whose path contains a percent-encoded character (e.g. a space or a non-ASCII character) used to return a 404.
+
+- [#1344](https://github.com/opennextjs/opennextjs-aws/pull/1344) [`88357ab`](https://github.com/opennextjs/opennextjs-aws/commit/88357ab903cd467babf0b180b1bb597ac4e23b0e) Thanks [@vicb](https://github.com/vicb)! - fix: do not expose more Next.js internal headers on the middleware response
+
+  Like Next.js, the internal `x-middleware-redirect` and `x-middleware-refresh` headers are now dropped from the middleware response.
+
+- [#1346](https://github.com/opennextjs/opennextjs-aws/pull/1346) [`af81492`](https://github.com/opennextjs/opennextjs-aws/commit/af81492dcd9f39d53e03f35445cb26f3c42e8e61) Thanks [@vicb](https://github.com/vicb)! - fix: send the time of entries made stale by a tag to the revalidation queue
+
+  For pages made stale by `revalidateTag`, the revalidation queue message had `lastModified: 1` instead of the time of the cache entry. It now has the time of the entry, so queues can skip messages for entries that were revalidated since. Deduplication is unchanged.
+
+- [#1339](https://github.com/opennextjs/opennextjs-aws/pull/1339) [`2bddde9`](https://github.com/opennextjs/opennextjs-aws/commit/2bddde930abc3051a3df3c0f3dd0c090d0520009) Thanks [@DarionHernandez](https://github.com/DarionHernandez)! - fix: do not copy `next.config` headers onto the request headers
+
+  Like Next.js, `next.config` `headers()` now only go on the response, while the middleware response headers go on both the response and the request. A `Content-Security-Policy` in `next.config` no longer replaces the one the middleware set on the request, so Next.js finds the nonce and adds it to its scripts.
+
+  `next.config` header names are now lowercased, so a `next.config` header and a middleware header that only differ by case (e.g. `X-Foo` and `x-foo`) end up as a single response header.
+
+  Behavior change: `headers().get()` no longer returns a header that only `next.config` `headers()` sets, and external rewrites no longer forward it to the upstream.
+
+- [#1351](https://github.com/opennextjs/opennextjs-aws/pull/1351) [`dc84488`](https://github.com/opennextjs/opennextjs-aws/commit/dc84488c3d9560b27b41dd91d6fae14c7b170e61) Thanks [@vicb](https://github.com/vicb)! - fix: strip the internal `next-resume` header from incoming requests
+
+  The internal `next-resume` header is now stripped from incoming requests, matching Next.js.
+
+- [#1347](https://github.com/opennextjs/opennextjs-aws/pull/1347) [`6fee779`](https://github.com/opennextjs/opennextjs-aws/commit/6fee7791bc8d7b4cfd595739682e8cd80b62e3ed) Thanks [@kremnyi](https://github.com/kremnyi)! - chore: update `@node-minify/core` and `@node-minify/terser` to 10.5
+
+  Version 9 of `@node-minify/core` pins `glob@10.3.3`, which `npm audit` reports as GHSA-5j98-mcp5-4vw2. Version 10.5 does not depend on `glob`. Files that minify to an empty output (i.e. empty or comment-only files) are no longer reported as failed, because version 10 rejects empty output by default.
+
+## 4.1.15
+
+### Patch Changes
+
+- [#1342](https://github.com/opennextjs/opennextjs-aws/pull/1342) [`9564cb4`](https://github.com/opennextjs/opennextjs-aws/commit/9564cb4538ccee51d7929f279eb4dc82fe591b2d) Thanks [@vicb](https://github.com/vicb)! - fix: use a hash of the composable cache key as storage key
+
+  The `"use cache"` handler now stores entries in the incremental cache and the tag cache under the sha256 of the key provided by Next.js instead of the raw key, so that every storage backend gets a fixed format key.
+
+  Existing `"use cache"` entries are not read after the upgrade and will be regenerated on first access.
+
+- [#1340](https://github.com/opennextjs/opennextjs-aws/pull/1340) [`9307c09`](https://github.com/opennextjs/opennextjs-aws/commit/9307c095f3ac6fdc47b7f5a81dab22be79423667) Thanks [@vicb](https://github.com/vicb)! - chore: bump Next.js dependencies
+
+  Bump Next.js dependencies following [the security release on Nov 3](https://nextjs.org/blog/november-2026-security-release)
+
+  - Next.js 15.5.29 and 16.4.5
+
+- [#1342](https://github.com/opennextjs/opennextjs-aws/pull/1342) [`7bb7b9c`](https://github.com/opennextjs/opennextjs-aws/commit/7bb7b9c8d49d60f7d74fbbe29d1505c15f7948cb) Thanks [@vicb](https://github.com/vicb)! - fix: do not relay the client `x-forwarded-host` to external rewrite upstreams
+
+  Like Next.js, the `node` and `fetch` external request proxies now set `x-forwarded-host` to the host of the incoming request instead of forwarding the value sent by the client.
+
+- [#1342](https://github.com/opennextjs/opennextjs-aws/pull/1342) [`ee0247f`](https://github.com/opennextjs/opennextjs-aws/commit/ee0247f688e886fe72ef515fd9902d79ea08311f) Thanks [@vicb](https://github.com/vicb)! - fix: do not forward stale framing headers to the Node.js response
+
+  The `node` and `express-dev` wrappers no longer trust the `content-length` and `transfer-encoding` headers set by the app:
+
+  - `transfer-encoding` is always removed, Node.js picks the transfer coding.
+  - A `content-length` that is not a valid length (e.g. `abc`, `-1`, `4, 4`) is removed.
+  - `content-length` is kept for HEAD requests and 304 responses.
+  - Otherwise `content-length` is only kept when the body has exactly the declared length. The body is buffered (up to 10 MB) until this is known. When the length doesn't match, or is larger than 10 MB, `content-length` is removed and Node.js frames the body itself (e.g. chunked on HTTP/1.1).
+
+  Responses without a `content-length` (e.g. streamed pages) are still streamed. Responses with a `content-length` up to 10 MB are now sent once the whole body is received, so a slow body with a declared length (e.g. a `fetch()` response returned by a middleware) no longer streams. CloudFront only compresses responses with a `content-length`, so it keeps compressing those.
+
+- [#1342](https://github.com/opennextjs/opennextjs-aws/pull/1342) [`b353f1d`](https://github.com/opennextjs/opennextjs-aws/commit/b353f1d1f6512f2bfcc9915f359d1475fc81c77c) Thanks [@vicb](https://github.com/vicb)! - fix: do not route requests with dynamic segment placeholder values
+
+  Requests binding a dynamic segment of an App Router page to its own placeholder (e.g. `[slug]` for `app/[slug]/page.tsx`, `[...slug]` or `[[...slug]]` for catch-all segments) are routed to the 404 page. Next.js versions before 16.4.5 treat such values as unresolved params.
+
+- [#1342](https://github.com/opennextjs/opennextjs-aws/pull/1342) [`90c2c4c`](https://github.com/opennextjs/opennextjs-aws/commit/90c2c4cac05d9d879b563084b7bbf8e85847f31c) Thanks [@vicb](https://github.com/vicb)! - fix: do not expose the internal `x-middleware-set-cookie` header on the response.
+
+- [#1342](https://github.com/opennextjs/opennextjs-aws/pull/1342) [`3b482a1`](https://github.com/opennextjs/opennextjs-aws/commit/3b482a12a0b581fa70426fd14c647503a89024ec) Thanks [@vicb](https://github.com/vicb)! - fix: apply the trailing slash redirect to API routes
+
+  Like Next.js, `/api/*` paths are now redirected to their canonical form (with or without a trailing slash, depending on `trailingSlash`) before the middleware runs.
+  Previously the middleware could see a non-canonical pathname, e.g. `/api/admin/`, and checks comparing the exact pathname could be bypassed.
+
+  The `__nextDataReq` query parameter no longer prevents the trailing slash redirect. Like Next.js, only `/_next/data` requests are not redirected.
+
+  Behavior change: requests to a non-canonical `/api/*` path (e.g. `/api/webhook/` with the default `trailingSlash: false`) now receive a `308` redirect instead of reaching the route. Clients that don't follow redirects, such as some webhook senders, must use the canonical URL.
+
 ## 4.1.14
 
 ### Patch Changes

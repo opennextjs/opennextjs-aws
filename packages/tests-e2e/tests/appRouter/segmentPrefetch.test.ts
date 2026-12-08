@@ -11,8 +11,7 @@ import { expectSegmentPrefetchSettles } from "../utils";
 test.describe("Segment prefetch with prefetchInlining disabled", () => {
   const prefetchHeaders = { rsc: "1", "next-router-prefetch": "1" };
 
-  // Every segment `next build` outlines for /albums, except `/_full` which is by
-  // definition the whole page payload and is asserted separately below.
+  // Every segment `next build` outlines for /albums.
   const segments = [
     "/_tree",
     "/_index",
@@ -73,30 +72,22 @@ test.describe("Segment prefetch with prefetchInlining disabled", () => {
     expect(payloads.size).toEqual(segments.length);
   });
 
-  test("/_full serves the whole page payload", async ({ request }) => {
-    const full = await prefetch(request);
-    const res = await prefetch(request, "/_full");
+  // Since Next.js 16.5, `/_full` is only emitted when Cache Components are enabled.
+  for (const segment of ["/does-not-exist", "/_full"]) {
+    test(`segment ${segment}, not emitted by the build, gets an empty 404`, async ({
+      request,
+    }) => {
+      const res = await prefetch(request, segment);
 
-    expect(res.status()).toEqual(200);
-    expect(res.headers()["x-opennext-cache"]).toEqual("HIT");
-    expect(res.headers()["x-nextjs-prerender"]).toEqual("1");
-    expect(res.headers()["x-nextjs-postponed"]).toEqual("2");
-    expect((await res.body()).equals(await full.body())).toBe(true);
-  });
-
-  test("unknown segment is not answered with the full page", async ({
-    request,
-  }) => {
-    const res = await prefetch(request, "/does-not-exist");
-
-    // The interceptor holds segments for this route but not this one, so it falls back
-    // to the server, which answers the way Next does: an empty 404.
-    expect(res.status()).toEqual(404);
-    expect(res.headers()["x-nextjs-postponed"]).toEqual("2");
-    // The deployed stack sets `OPEN_NEXT_FORCE_NON_EMPTY_RESPONSE`, which replaces an
-    // empty streamed body with "SOMETHING" to work around Lambda streaming hanging.
-    expect(["", "SOMETHING"]).toContain((await res.body()).toString());
-  });
+      // The interceptor holds segments for this route but not this one, so it falls back
+      // to the server, which answers the way Next does: an empty 404.
+      expect(res.status()).toEqual(404);
+      expect(res.headers()["x-nextjs-postponed"]).toEqual("2");
+      // The deployed stack sets `OPEN_NEXT_FORCE_NON_EMPTY_RESPONSE`, which replaces an
+      // empty streamed body with "SOMETHING" to work around Lambda streaming hanging.
+      expect(["", "SOMETHING"]).toContain((await res.body()).toString());
+    });
+  }
 
   test("browser prefetching settles and navigation succeeds", async ({
     page,

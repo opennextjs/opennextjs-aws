@@ -2,6 +2,7 @@ import path from "node:path";
 import express from "express";
 
 import { NextConfig } from "config/index";
+import { writeResponseHead } from "http/framing";
 import type { StreamCreator } from "types/open-next.js";
 import type { WrapperHandler } from "types/overrides.js";
 import { getMonorepoRelativePath } from "utils/normalize-path";
@@ -29,8 +30,12 @@ const wrapper: WrapperHandler = async (handler, converter) => {
     const internalEvent = await converter.convertFrom(req);
     const streamCreator: StreamCreator = {
       writeHeaders: (prelude) => {
-        res.writeHead(prelude.statusCode, prelude.headers);
-        return res;
+        return writeResponseHead(
+          res,
+          req.method,
+          prelude.statusCode,
+          prelude.headers,
+        );
       },
     };
     await imageHandler(internalEvent, { streamCreator });
@@ -38,8 +43,9 @@ const wrapper: WrapperHandler = async (handler, converter) => {
 
   app.all("*paths", async (req, res) => {
     if (req.protocol === "http" && req.hostname === "localhost") {
-      // This is used internally by Next.js during redirects in server actions. We need to set it to the origin of the request.
-      process.env.__NEXT_PRIVATE_ORIGIN = `${req.protocol}://${req.hostname}`;
+      // This is used internally by Next.js to send requests to its own origin (i.e. a forwarded Server Action).
+      // The port is the one of the server, the `Host` header is not trusted (`localhost:@example.com` passes the check).
+      process.env.__NEXT_PRIVATE_ORIGIN = `http://localhost:${req.socket.localPort}`;
       // This is to make `next-auth` and other libraries that rely on this header to work locally out of the box.
       req.headers["x-forwarded-proto"] = req.protocol;
     }
@@ -50,9 +56,12 @@ const wrapper: WrapperHandler = async (handler, converter) => {
     const streamCreator: StreamCreator = {
       writeHeaders: (prelude) => {
         res.setHeader("Set-Cookie", prelude.cookies);
-        res.writeHead(prelude.statusCode, prelude.headers);
-        res.flushHeaders();
-        return res;
+        return writeResponseHead(
+          res,
+          req.method,
+          prelude.statusCode,
+          prelude.headers,
+        );
       },
       onFinish: () => {},
       abortSignal: abortController.signal,

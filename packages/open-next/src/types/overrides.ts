@@ -26,7 +26,25 @@ export interface QueueMessage {
   MessageGroupId: string;
 }
 
+/**
+ * Triggers the revalidation of stale routes.
+ */
 export interface Queue {
+  /**
+   * Sends the revalidation request of a stale route.
+   *
+   * When the route is rendered by the Next server, it is called once the response is sent (in
+   * `waitUntil` when the wrapper provides one).
+   * With cache interception, it is awaited before the `STALE` response is returned.
+   *
+   * The returned promise should resolve once the message is accepted (or handed to `waitUntil`),
+   * not once the route is revalidated, so that the response is not delayed.
+   *
+   * @param message The route to revalidate.
+   * @returns A promise that resolves once the message is accepted.
+   * @throws When the message can not be sent. The error is logged, and with cache interception the
+   *   request falls back to the Next server.
+   */
   send(message: QueueMessage): Promise<void>;
   name: string;
 }
@@ -126,6 +144,33 @@ export type WithLastModified<T> = {
    * `revalidateTag` and `revalidatePath` may not work as expected.
    */
   shouldBypassTagCache?: boolean;
+  /**
+   * Optional callback notified of the tag cache verdict for this entry.
+   *
+   * This API is experimental and may change in a minor or patch release.
+   *
+   * An `IncrementalCache` can set it on an entry returned by `get`. OpenNext calls it once the
+   * tag verdict is known, even when tag checks are skipped. As it is attached to the entry, the verdict always
+   * applies to this read, even when the same key is read several times concurrently.
+   *
+   * - It is called at most once per `get`. It may not be called, i.e. when checking the tag cache fails
+   *   (the entry is then treated as a miss).
+   * - It is called before the entry is used: OpenNext has neither modified the entry nor handed
+   *   it to Next.js. The callback must not modify the entry either.
+   *   Note that an `IncrementalCache` returning the same object to concurrent reads shares it
+   *   with the other readers.
+   * - An entry that is neither revalidated nor stale may still not be used, i.e. when it does
+   *   not hold the data needed to serve the request.
+   * - It is awaited on the request path: long running work should be deferred
+   *   (i.e. with `waitUntil`).
+   * - Errors thrown by the callback are logged and ignored, they do not change how the entry
+   *   is used.
+   *
+   * @experimental
+   * @param result The tag cache verdict for this entry
+   * @returns A promise that resolves once the verdict has been handled
+   */
+  onTagCacheResult?: (result: TagCacheResult) => Promise<void>;
 };
 
 export type CacheEntryType = Extension;
@@ -159,6 +204,25 @@ export type IncrementalCache = {
   ): Promise<void>;
   delete(key: string): Promise<void>;
   name: string;
+};
+
+/**
+ * The tag cache verdict for an entry, see `WithLastModified.onTagCacheResult`.
+ *
+ * `hasBeenRevalidated` and `isStaleFromTag` are `false` when the tag cache is not checked
+ * (i.e. `shouldBypassTagCache`, disabled tag cache, or entries that are not checked against it).
+ *
+ * This API is experimental and may change in a minor or patch release.
+ *
+ * @experimental
+ */
+export type TagCacheResult = {
+  /** Whether the entry has been revalidated (on demand) and must not be used */
+  hasBeenRevalidated: boolean;
+  /** Whether a tag of the entry is stale: the entry can be used but must be revalidated */
+  isStaleFromTag: boolean;
+  /** Whether the `revalidate` time of the entry has elapsed, `undefined` when not known */
+  isStaleFromTime?: boolean;
 };
 
 // Tag cache

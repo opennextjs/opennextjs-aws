@@ -1,14 +1,21 @@
-import { NextConfig } from "@opennextjs/aws/adapters/config/index.js";
+import {
+  NextConfig,
+  RoutesManifest,
+} from "@opennextjs/aws/adapters/config/index.js";
 import {
   fixDataPage,
   getCompiledRegExp,
   getNextConfigHeaders,
   handleBeforeFilesRewrites,
+  handleFallbackFalse,
   handleRedirects,
   handleRewrites,
 } from "@opennextjs/aws/core/routing/matcher.js";
 import { convertFromQueryString } from "@opennextjs/aws/core/routing/util.js";
-import type { RouteHas } from "@opennextjs/aws/types/next-types.js";
+import type {
+  PrerenderManifest,
+  RouteHas,
+} from "@opennextjs/aws/types/next-types.js";
 import type { InternalEvent } from "@opennextjs/aws/types/open-next.js";
 import { vi } from "vitest";
 
@@ -18,6 +25,8 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
     "/api/app/route": "/api/app",
     "/app/page": "/app",
     "/catchAll/[...slug]/page": "/catchAll/[...slug]",
+    "/optional/[[...slug]]/page": "/optional/[[...slug]]",
+    "/page/[...all]/page": "/page/[...all]",
   },
   RoutesManifest: {
     version: 3,
@@ -38,12 +47,36 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
           namedRegex: "^/catchAll/(?<nxtPslug>.+?)(?:/)?$",
         },
         {
+          page: "/optional/[[...slug]]",
+          regex: "^/optional(?:/(.+?))?(?:/)?$",
+          routeKeys: {
+            nxtPslug: "nxtPslug",
+          },
+          namedRegex: "^/optional(?:/(?<nxtPslug>.+?))?(?:/)?$",
+        },
+        {
           page: "/page/catchAll/[...slug]",
           regex: "^/page/catchAll/(.+?)(?:/)?$",
           routeKeys: {
             nxtPslug: "nxtPslug",
           },
           namedRegex: "^/page/catchAll/(?<nxtPslug>.+?)(?:/)?$",
+        },
+        {
+          page: "/page/[slug]",
+          regex: "^/page/([^/]+?)(?:/)?$",
+          routeKeys: {
+            nxtPslug: "nxtPslug",
+          },
+          namedRegex: "^/page/(?<nxtPslug>[^/]+?)(?:/)?$",
+        },
+        {
+          page: "/page/[...all]",
+          regex: "^/page/(.+?)(?:/)?$",
+          routeKeys: {
+            nxtPall: "nxtPall",
+          },
+          namedRegex: "^/page/(?<nxtPall>.+?)(?:/)?$",
         },
       ],
       static: [
@@ -141,6 +174,57 @@ describe("getNextConfigHeaders", () => {
     expect(result).toEqual({
       foo: "bar",
     });
+  });
+
+  it("should lowercase header names", () => {
+    const event = createEvent({
+      url: "https://on/",
+    });
+
+    const result = getNextConfigHeaders(event, [
+      {
+        source: "/",
+        regex: "^/$",
+        headers: [
+          { key: "Content-Security-Policy", value: "default-src 'self'" },
+        ],
+      },
+    ]);
+
+    expect(result).toEqual({
+      "content-security-policy": "default-src 'self'",
+    });
+  });
+
+  it("should keep the value of the last matching route when names only differ by case", () => {
+    const event = createEvent({
+      url: "https://on/",
+    });
+
+    const result = getNextConfigHeaders(event, [
+      {
+        source: "/",
+        regex: "^/$",
+        headers: [{ key: "X-Foo", value: "first" }],
+      },
+      {
+        source: "/",
+        regex: "^/$",
+        headers: [{ key: "x-foo", value: "second" }],
+      },
+      {
+        source: "/",
+        regex: "^/$",
+        headers: [{ key: "x-bar", value: "first" }],
+      },
+      {
+        source: "/",
+        regex: "^/$",
+        headers: [{ key: "X-BAR", value: "second" }],
+      },
+    ]);
+
+    expect(result).toEqual({ "x-foo": "second", "x-bar": "second" });
   });
 
   it("should return empty request headers for matching / route with empty headers", () => {
@@ -526,6 +610,140 @@ describe("handleRedirects", () => {
     expect(result.headers.Location).toEqual("https://on/api-route");
   });
 
+  describe("API routes", () => {
+    afterEach(() => {
+      NextConfig.trailingSlash = undefined;
+      NextConfig.skipTrailingSlashRedirect = undefined;
+    });
+
+    it.each(["https://on/api/admin/", "https://on/api/"])(
+      "should remove the trailing slash of %s like Next.js",
+      (url) => {
+        NextConfig.trailingSlash = false;
+        NextConfig.skipTrailingSlashRedirect = false;
+        const event = createEvent({ url });
+
+        const result = handleRedirects(event, []);
+
+        expect(result?.statusCode).toEqual(308);
+        expect(result?.headers.Location).toEqual(url.replace(/\/$/, ""));
+      },
+    );
+
+    it("should keep the query when removing the trailing slash", () => {
+      NextConfig.trailingSlash = false;
+      NextConfig.skipTrailingSlashRedirect = false;
+      const event = createEvent({ url: "https://on/api/admin/?a=1" });
+
+      const result = handleRedirects(event, []);
+
+      expect(result?.statusCode).toEqual(308);
+      expect(result?.headers.Location).toEqual("https://on/api/admin?a=1");
+    });
+
+    it("should keep a query with a question mark when removing the trailing slash", () => {
+      NextConfig.trailingSlash = false;
+      NextConfig.skipTrailingSlashRedirect = false;
+      const event = createEvent({
+        url: "https://on/api/admin/?next=/a?b=1&c=2",
+      });
+
+      const result = handleRedirects(event, []);
+
+      expect(result?.statusCode).toEqual(308);
+      expect(result?.headers.Location).toEqual(
+        "https://on/api/admin?next=/a?b=1&c=2",
+      );
+    });
+
+    it("should add the trailing slash with trailingSlash: true like Next.js", () => {
+      NextConfig.trailingSlash = true;
+      NextConfig.skipTrailingSlashRedirect = false;
+      const event = createEvent({ url: "https://on/api/admin" });
+
+      const result = handleRedirects(event, []);
+
+      expect(result?.statusCode).toEqual(308);
+      expect(result?.headers.Location).toEqual("https://on/api/admin/");
+    });
+
+    it.each(["https://on/api/admin", "https://on/page"])(
+      "should add the trailing slash of %s with a client supplied __nextDataReq like Next.js",
+      (url) => {
+        NextConfig.trailingSlash = true;
+        NextConfig.skipTrailingSlashRedirect = false;
+        const event = createEvent({ url: `${url}?__nextDataReq=1` });
+
+        const result = handleRedirects(event, []);
+
+        expect(result?.statusCode).toEqual(308);
+        expect(result?.headers.Location).toEqual(`${url}/?__nextDataReq=1`);
+      },
+    );
+
+    it("should not redirect data requests with trailingSlash: true like Next.js", () => {
+      NextConfig.trailingSlash = true;
+      NextConfig.skipTrailingSlashRedirect = false;
+      const event = fixDataPage(
+        createEvent({ url: "https://on/_next/data/abc/page.json" }),
+        "abc",
+      ) as InternalEvent;
+
+      expect(event.rawPath).toEqual("/page");
+      expect(handleRedirects(event, [])).toBeUndefined();
+    });
+
+    it.each([
+      ["https://on/_next/data/abc/page/.json", "https://on/page"],
+      ["https://on/_next/data/abc/page/.json?a=1", "https://on/page?a=1"],
+      [
+        "https://on/_next/data/abc/page/.json?a=1&__nextDataReq=1",
+        "https://on/page?a=1",
+      ],
+    ])(
+      "should redirect the data request %s to the page without __nextDataReq like Next.js",
+      (url, location) => {
+        NextConfig.trailingSlash = false;
+        NextConfig.skipTrailingSlashRedirect = false;
+        const event = fixDataPage(createEvent({ url }), "abc") as InternalEvent;
+
+        const result = handleRedirects(event, []);
+
+        expect(result?.statusCode).toEqual(308);
+        expect(result?.headers.Location).toEqual(location);
+      },
+    );
+
+    it("should keep a client supplied __nextDataReq when redirecting a page", () => {
+      NextConfig.trailingSlash = false;
+      NextConfig.skipTrailingSlashRedirect = false;
+      const event = createEvent({ url: "https://on/page/?__nextDataReq=1" });
+
+      const result = handleRedirects(event, []);
+
+      expect(result?.statusCode).toEqual(308);
+      expect(result?.headers.Location).toEqual(
+        "https://on/page?__nextDataReq=1",
+      );
+    });
+
+    it("should not redirect the canonical pathname", () => {
+      NextConfig.trailingSlash = false;
+      NextConfig.skipTrailingSlashRedirect = false;
+      const event = createEvent({ url: "https://on/api/admin" });
+
+      expect(handleRedirects(event, [])).toBeUndefined();
+    });
+
+    it("should not redirect when skipTrailingSlashRedirect is true", () => {
+      NextConfig.trailingSlash = false;
+      NextConfig.skipTrailingSlashRedirect = true;
+      const event = createEvent({ url: "https://on/api/admin/" });
+
+      expect(handleRedirects(event, [])).toBeUndefined();
+    });
+  });
+
   it("should not redirect trailing slash when skipTrailingSlashRedirect is true", () => {
     const event = createEvent({
       url: "https://on/api-route/",
@@ -692,6 +910,70 @@ describe("handleRedirects", () => {
 
     expect(result.statusCode).toEqual(308);
     expect(result.headers.Location).toEqual("https://on/?ref=promo");
+  });
+});
+
+describe("case-insensitive route matching", () => {
+  afterEach(() => {
+    RoutesManifest.caseSensitive = false;
+  });
+
+  const redirects = [
+    {
+      source: "/mypartner",
+      destination: "/learn/partners/mypartner",
+      regex: "^/mypartner(?:/)?$",
+      statusCode: 308,
+    },
+  ];
+
+  it("should match redirects regardless of casing by default", () => {
+    const event = createEvent({ url: "https://on/MyPartner" });
+
+    const result = handleRedirects(event, redirects);
+
+    expect(result.statusCode).toEqual(308);
+    expect(result.headers.Location).toEqual(
+      "https://on/learn/partners/mypartner",
+    );
+  });
+
+  it("should not match redirects with different casing when case sensitive", () => {
+    RoutesManifest.caseSensitive = true;
+    const event = createEvent({ url: "https://on/MyPartner" });
+
+    const result = handleRedirects(event, redirects);
+
+    expect(result).toBeUndefined();
+  });
+
+  // Rewrites run after the middleware, which is matched case-sensitively.
+  it("should match rewrites case-sensitively", () => {
+    const event = createEvent({ url: "https://on/MyPartner" });
+
+    const result = handleRewrites(event, [
+      {
+        source: "/mypartner",
+        destination: "/learn/partners/mypartner",
+        regex: "^/mypartner(?:/)?$",
+      },
+    ]);
+
+    expect(result.internalEvent.rawPath).toEqual("/MyPartner");
+  });
+
+  it("should match config headers regardless of casing by default", () => {
+    const event = createEvent({ url: "https://on/MyPartner" });
+
+    const result = getNextConfigHeaders(event, [
+      {
+        source: "/mypartner",
+        regex: "^/mypartner(?:/)?$",
+        headers: [{ key: "foo", value: "bar" }],
+      },
+    ]);
+
+    expect(result).toEqual({ foo: "bar" });
   });
 });
 
@@ -1559,5 +1841,318 @@ describe("fixDataPage", () => {
     });
 
     NextConfig.basePath = undefined;
+  });
+
+  it.each([
+    "/_next/data/abchttp:x/api/protected.json",
+    "/_next/data/abchttps:/api/protected.json",
+    "/_next/data/abchttp:evil.example/x/.json",
+    "/_next/data/abcdef/test.json",
+    "/_next/data/abc.json",
+  ])(
+    "should return 404 when the buildId is not followed by a separator (%s)",
+    (path) => {
+      const event = createEvent({ url: `https://on${path}` });
+
+      const response = fixDataPage(event, "abc");
+
+      expect(response.statusCode).toEqual(404);
+    },
+  );
+
+  it.each([
+    "/base/_next/data/abchttp:x/api/protected.json",
+    "/base/_next/data/xyz/test.json",
+    "/base/_next/data/",
+    "/base/_next/data/abc",
+  ])(
+    "should return 404 for paths under the base path data prefix that are not data requests for this build (%s)",
+    (path) => {
+      NextConfig.basePath = "/base";
+
+      try {
+        const event = createEvent({ url: `https://on${path}` });
+
+        const response = fixDataPage(event, "abc");
+
+        expect(response.statusCode).toEqual(404);
+      } finally {
+        NextConfig.basePath = undefined;
+      }
+    },
+  );
+
+  it("should return 404 for data requests outside of the base path", () => {
+    NextConfig.basePath = "/base";
+
+    try {
+      const event = createEvent({
+        url: "https://on/_next/data/abc/test.json",
+      });
+
+      const response = fixDataPage(event, "abc");
+
+      expect(response.statusCode).toEqual(404);
+    } finally {
+      NextConfig.basePath = undefined;
+    }
+  });
+
+  it("should not allow the data path to change the origin", () => {
+    const event = createEvent({
+      url: "https://on/_next/data/abc//evil.example/x.json",
+    });
+
+    const response = fixDataPage(event, "abc") as InternalEvent;
+
+    expect(response.rawPath).toBe("//evil.example/x");
+    expect(response.url).toBe("https://on//evil.example/x?__nextDataReq=1");
+  });
+
+  it("should override a client supplied __nextDataReq", () => {
+    const event = createEvent({
+      url: "https://on/_next/data/abc/test.json?__nextDataReq=0",
+    });
+
+    const response = fixDataPage(event, "abc") as InternalEvent;
+
+    expect(response.query.__nextDataReq).toBe("1");
+    expect(response.url).toBe("https://on/test?__nextDataReq=1");
+  });
+
+  it("should rewrite /index to /", () => {
+    const event = createEvent({
+      url: "https://on/_next/data/abc/index.json",
+    });
+
+    const response = fixDataPage(event, "abc") as InternalEvent;
+
+    expect(response.rawPath).toBe("/");
+    expect(response.url).toBe("https://on/?__nextDataReq=1");
+  });
+});
+
+describe("handleFallbackFalse", () => {
+  // Next.js (15 and 16) keys the prerender manifest with decoded paths,
+  // keeping the path delimiters encoded (i.e. the slug `a/b` is keyed `a%2Fb`).
+  const prerenderManifest = {
+    routes: {
+      "/learn/Finance/bitcoin": { initialRevalidateSeconds: false },
+      "/learn/Finance 101/bitcoin": { initialRevalidateSeconds: false },
+      "/learn/Présentation": { initialRevalidateSeconds: false },
+      "/learn/a%2Fb": { initialRevalidateSeconds: false },
+    },
+    dynamicRoutes: {
+      "/learn/[...slug]": {
+        routeRegex: "^/learn/(.+?)(?:/)?$",
+        fallback: false,
+        dataRouteRegex: "^/_next/data/BUILD_ID/learn/(.+?)\\.json$",
+      },
+    },
+    preview: { previewModeId: "id" },
+  } satisfies PrerenderManifest;
+
+  afterEach(() => {
+    NextConfig.i18n = undefined;
+    NextConfig.trailingSlash = undefined;
+  });
+
+  it.each([
+    ["a path that needs no decoding", "/learn/Finance/bitcoin"],
+    ["an encoded space", "/learn/Finance%20101/bitcoin"],
+    ["an encoded non-ASCII character", "/learn/Pr%C3%A9sentation"],
+    ["an encoded ASCII character", "/learn/Fin%61nce/bitcoin"],
+    ["an encoded slash", "/learn/a%2Fb"],
+    ["a lowercase encoded slash", "/learn/a%2fb"],
+    ["fully encoded characters", "/learn/%61%2F%62"],
+  ])("should serve a prerendered route with %s", (_, path) => {
+    const event = createEvent({ url: `https://on${path}` });
+
+    const response = handleFallbackFalse(event, prerenderManifest);
+
+    expect(response.event.rawPath).toBe(path);
+    expect(response.isISR).toBe(true);
+  });
+
+  it.each([
+    ["a route that is not prerendered", "/learn/Missing%20101/page"],
+    [
+      "an encoded slash that does not split segments",
+      "/learn/Finance%2Fbitcoin",
+    ],
+    ["a decoded slash that is keyed encoded", "/learn/a/b"],
+    ["a double encoded path", "/learn/Finance%2520101/bitcoin"],
+    ["a non-normalized unicode path", "/learn/Pre%CC%81sentation"],
+    ["a malformed escape sequence", "/learn/%E0%A4%A"],
+  ])("should 404 %s", (_, path) => {
+    const event = createEvent({ url: `https://on${path}` });
+
+    const response = handleFallbackFalse(event, prerenderManifest);
+
+    expect(response.event.rawPath).toBe("/404");
+    expect(response.event.url).toBe("https://on/404");
+    expect(response.event.headers["x-invoke-status"]).toBe("404");
+    expect(response.isISR).toBe(false);
+  });
+
+  describe("forwarded Server Actions", () => {
+    // `/catchAll/[...slug]` and `/page/[...all]` are App Router pages, `/page/[slug]` a Pages
+    // Router page that takes precedence over `/page/[...all]`
+    const fallbackFalseManifest = {
+      routes: {},
+      dynamicRoutes: {
+        "/catchAll/[...slug]": {
+          routeRegex: "^/catchAll/(.+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/catchAll/(.+?)\\.rsc$",
+        },
+        "/optional/[[...slug]]": {
+          routeRegex: "^/optional(?:/(.+?))?(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/optional(?:/(.+?))?\\.rsc$",
+        },
+        "/page/[slug]": {
+          routeRegex: "^/page/([^/]+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/_next/data/BUILD_ID/page/([^/]+?)\\.json$",
+        },
+        "/page/[...all]": {
+          routeRegex: "^/page/(.+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/page/(.+?)\\.rsc$",
+        },
+      },
+      preview: { previewModeId: "id" },
+    } satisfies PrerenderManifest;
+    const forwardedAction = {
+      "next-action": "abc",
+      "x-action-forwarded": "1",
+    };
+
+    it.each([
+      ["a path", "https://on/catchAll/_forwarded-action"],
+      [
+        "a catch-all path",
+        "https://on/catchAll/_forwarded-action/_forwarded-action",
+      ],
+      ["an optional catch-all path", "https://on/optional/_forwarded-action"],
+    ])("should not 404 a Server Action forwarded to %s", (_, url) => {
+      const event = createEvent({
+        url,
+        method: "POST",
+        headers: forwardedAction,
+      });
+
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+      expect(response.event).toBe(event);
+      expect(response.isISR).toBe(false);
+    });
+
+    it("should not 404 a forwarded Server Action with trailingSlash", () => {
+      NextConfig.trailingSlash = true;
+      const event = createEvent({
+        url: "https://on/catchAll/_forwarded-action/",
+        method: "POST",
+        headers: forwardedAction,
+      });
+
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+      expect(response.event).toBe(event);
+      expect(response.isISR).toBe(false);
+    });
+
+    it.each([
+      [
+        "a Server Action without x-action-forwarded",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "next-action": "abc" },
+      ],
+      [
+        "a Server Action with an empty x-action-forwarded header",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "next-action": "abc", "x-action-forwarded": "" },
+      ],
+      [
+        "a Server Action with a param value",
+        "/catchAll/missing",
+        "POST",
+        forwardedAction,
+      ],
+      [
+        "a Server Action with a param value after the placeholder",
+        "/catchAll/_forwarded-action/missing",
+        "POST",
+        forwardedAction,
+      ],
+      [
+        "a Server Action to an empty optional catch-all",
+        "/optional",
+        "POST",
+        forwardedAction,
+      ],
+      [
+        "a form",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "content-type": "application/x-www-form-urlencoded" },
+      ],
+      [
+        "a multipart form",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "content-type": "multipart/form-data; boundary=----x" },
+      ],
+      [
+        "a GET with a Server Action id",
+        "/catchAll/_forwarded-action",
+        "GET",
+        forwardedAction,
+      ],
+      [
+        "a Server Action to a Pages Router page before an App Router catch-all",
+        "/page/_forwarded-action",
+        "POST",
+        forwardedAction,
+      ],
+    ])("should 404 %s", (_, path, method, headers) => {
+      const event = createEvent({ url: `https://on${path}`, method, headers });
+
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+      expect(response.event.rawPath).toBe("/404");
+    });
+  });
+
+  it("should serve an encoded prerendered route with a trailing slash", () => {
+    NextConfig.trailingSlash = true;
+    const event = createEvent({
+      url: "https://on/learn/Finance%20101/bitcoin/",
+    });
+
+    const response = handleFallbackFalse(event, prerenderManifest);
+
+    expect(response.event.rawPath).toBe("/learn/Finance%20101/bitcoin/");
+    expect(response.isISR).toBe(true);
+  });
+
+  it("should serve an encoded prerendered route for the default locale", () => {
+    NextConfig.i18n = { locales: ["en", "nl"], defaultLocale: "en" };
+    const event = createEvent({
+      url: "https://on/learn/Finance%20101/bitcoin",
+    });
+
+    const response = handleFallbackFalse(event, {
+      ...prerenderManifest,
+      routes: {
+        "/en/learn/Finance 101/bitcoin": { initialRevalidateSeconds: false },
+      },
+    });
+
+    expect(response.event.rawPath).toBe("/learn/Finance%20101/bitcoin");
+    expect(response.isISR).toBe(true);
   });
 });
