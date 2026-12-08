@@ -4,4 +4,6 @@
 
 fix: apply every matching afterFiles and fallback rewrite
 
-`afterFiles` and `fallback` rewrites stopped at the first match, so a rule whose destination matched a later rule in the same phase was never applied. Next.js keeps evaluating the rules of a phase in order and stops as soon as the rewritten path resolves to a public file, `/_next/image`, a static route or a dynamic route. `beforeFiles` chains unconditionally, as before.
+`afterFiles` and `fallback` rewrites stopped at the first matching rule, so a rule whose destination matched a later rule was never applied. Like Next.js, the rules are now evaluated in order, each one against the result of the previous one, until the path resolves to a public file, `/_next/image`, a page or an API route.
+
+A path that a `fallback: false` page does not pregenerate does not stop the evaluation, so a later `afterFiles` or `fallback` rule can still match it. This now also works when the path has a trailing slash or a locale.
