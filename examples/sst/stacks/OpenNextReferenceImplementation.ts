@@ -135,10 +135,13 @@ export class OpenNextCdkReferenceImplementation extends Construct {
     super(scope, id);
     this.customEnvironment = props.environment ?? {};
     this.openNextBasePath = path.join(process.cwd(), props.path);
-    execSync("npm run openbuild", {
-      cwd: path.join(process.cwd(), props.path),
-      stdio: "inherit",
-    });
+    // The apps can be built ahead of time (i.e. in parallel on CI)
+    if (!process.env.OPEN_NEXT_PREBUILT) {
+      execSync("npm run openbuild", {
+        cwd: path.join(process.cwd(), props.path),
+        stdio: "inherit",
+      });
+    }
 
     this.openNextOutput = JSON.parse(
       readFileSync(
@@ -219,7 +222,8 @@ export class OpenNextCdkReferenceImplementation extends Construct {
             },
             physicalResourceId: PhysicalResourceId.of(Date.now().toString()),
           },
-
+          // Use the SDK of the Lambda runtime, installing the latest one at runtime takes a while
+          installLatestAwsSdk: false,
           policy: AwsCustomResourcePolicy.fromStatements([
             new PolicyStatement({
               actions: ["lambda:InvokeFunction"],

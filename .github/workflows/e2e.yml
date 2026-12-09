@@ -207,9 +207,22 @@ jobs:
       - name: Check code patches against the installed Nextjs
         run: pnpm --filter tests-unit exec vitest run .next.test
 
+      # Build the apps in parallel, the stacks would otherwise build them sequentially
+      - name: Build the example apps
+        run: >-
+          pnpm
+          --parallel
+          --filter app-router
+          --filter pages-router
+          --filter app-pages-router
+          --filter cache-components
+          run openbuild
+
       # Deploy e2e stage
       - name: Deploy NextjsSite
         working-directory: examples/sst
+        env:
+          OPEN_NEXT_PREBUILT: 1
         run: npx sst deploy --stage e2e
 
       # Load app urls from .sst/output.json file
