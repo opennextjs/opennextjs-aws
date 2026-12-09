@@ -1,6 +1,8 @@
 import type { GetStaticPropsContext, GetStaticPropsResult } from "next";
 import Head from "next/head";
 
+import { isFoundKey } from "@/lib/until-key";
+
 type Params = { key: string };
 
 type FakeRecord = {
@@ -53,7 +55,10 @@ export default function TestKeyPage({ record }: Props) {
 export async function getStaticProps({
   params,
 }: GetStaticPropsContext<Params>): Promise<GetStaticPropsResult<Props>> {
-  const found = fakeDb.find((item) => item.key === params?.key);
+  const key = params?.key ?? "";
+  const found = isFoundKey(key)
+    ? { key, title: "Record created later" }
+    : fakeDb.find((item) => item.key === key);
 
   if (!found) {
     return { notFound: true };
