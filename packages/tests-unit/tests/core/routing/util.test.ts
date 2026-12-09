@@ -1,4 +1,5 @@
 /* eslint-disable sonarjs/no-duplicate-string */
+import crypto from "node:crypto";
 import * as config from "@opennextjs/aws/adapters/config/index.js";
 import { NextConfig } from "@opennextjs/aws/adapters/config/index.js";
 import {
@@ -831,29 +832,19 @@ describe("revalidateIfRequired", () => {
     });
   });
 
-  it("should dedupe concurrent requests to the same entry and produce a new id after regeneration", async () => {
-    const headers: Record<string, string> = {
-      "x-nextjs-postponed": "1",
-    };
+  it("should dedupe on the path, the time of the entry and the etag", async () => {
     sendMock.mockClear();
     globalThis.__openNextAls.getStore.mockReturnValue({
       lastModified: 1000,
       isStale: true,
     });
-    await revalidateIfRequired("localhost", "/path", headers);
-    await revalidateIfRequired("localhost", "/path", headers);
+    await revalidateIfRequired("localhost", "/path", { etag: "etag" });
 
-    globalThis.__openNextAls.getStore.mockReturnValue({
-      lastModified: 2000,
-      isStale: true,
-    });
-    await revalidateIfRequired("localhost", "/path", headers);
-
-    const [first, second, third] = sendMock.mock.calls.map(([msg]) => msg);
-    expect(first.MessageBody.lastModified).toBe(1000);
-    expect(third.MessageBody.lastModified).toBe(2000);
-    expect(first.MessageDeduplicationId).toBe(second.MessageDeduplicationId);
-    expect(third.MessageDeduplicationId).not.toBe(first.MessageDeduplicationId);
+    const [[message]] = sendMock.mock.calls;
+    expect(message.MessageBody.lastModified).toBe(1000);
+    expect(message.MessageDeduplicationId).toBe(
+      crypto.createHash("md5").update("/path-1000-etag").digest("hex"),
+    );
   });
 
   it("should send to queue when Next.js served a stale entry", async () => {
@@ -898,19 +889,23 @@ describe("revalidateIfRequired", () => {
     },
   );
 
-  it("should not send to queue while handling a revalidation", async () => {
-    const headers: Record<string, string> = {
-      "x-nextjs-cache": "STALE",
-    };
-    sendMock.mockClear();
-    globalThis.__openNextAls.getStore.mockReturnValue({
-      isISRRevalidation: true,
-      isStale: true,
-    });
-    await revalidateIfRequired("localhost", "/path", headers);
+  it.each([
+    { name: "x-nextjs-cache: STALE", headers: { "x-nextjs-cache": "STALE" } },
+    // Next.js served a stale entry without reporting it in x-nextjs-cache
+    { name: "a postponed response", headers: { "x-nextjs-postponed": "1" } },
+  ])(
+    "should not send to queue while handling a revalidation with $name",
+    async ({ headers }) => {
+      sendMock.mockClear();
+      globalThis.__openNextAls.getStore.mockReturnValue({
+        isISRRevalidation: true,
+        isStale: true,
+      });
+      await revalidateIfRequired("localhost", "/path", headers);
 
-    expect(sendMock).not.toHaveBeenCalled();
-  });
+      expect(sendMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("should not throw when send fails", async () => {
     const headers: Record<string, string> = {
