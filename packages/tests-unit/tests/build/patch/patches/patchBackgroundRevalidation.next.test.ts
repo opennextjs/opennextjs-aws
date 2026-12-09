@@ -76,6 +76,13 @@ describe.each(getInstalledNextPackages())(
         regenerate: false,
         recorded: true,
       },
+      // The fallback shell looked up while rendering an uncached page
+      {
+        name: "stale fallback",
+        stale: true,
+        fallback: true,
+        regenerate: false,
+      },
       { name: "on-demand", stale: true, onDemand: true, regenerate: true },
       { name: "expired", stale: -1, regenerate: true },
       { name: "miss", miss: true, regenerate: true },
@@ -109,6 +116,7 @@ describe.each(getInstalledNextPackages())(
             incrementalCache: { get: async () => entry },
             isOnDemandRevalidate: testCase.onDemand,
             isPrefetch: testCase.prefetch,
+            isFallback: testCase.fallback,
           },
           resolve,
         );
@@ -117,7 +125,7 @@ describe.each(getInstalledNextPackages())(
           testCase.regenerate ? 1 : 0,
         );
         expect(resolve).toHaveBeenCalledTimes(testCase.regenerate ? 0 : 1);
-        // The verdict is only recorded for an entry that is served
+        // The verdict is only recorded for an entry of the requested path that is served
         expect(store.isStale).toBe(testCase.recorded);
       },
     );

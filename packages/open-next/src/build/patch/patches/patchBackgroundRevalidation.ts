@@ -12,6 +12,7 @@ import type { CodePatcher } from "../codePatcher.js";
 // Next.js does not report it in `x-nextjs-cache` for a response with a postponed part.
 // The check is not reached for an on-demand revalidation nor for an expired entry
 // (`isStale === -1`): Next.js renders the page and nothing is recorded.
+// Nothing is recorded for a fallback shell (`isFallback`): it is not the entry of the requested path.
 export const rule = `
 rule:
   kind: binary_expression
@@ -35,7 +36,7 @@ rule:
             # Earlier unminified versions keep this flag in a local
             - pattern: "!isOnDemandRevalidate"
 fix:
-  '((globalThis.__openNextAls?.getStore() ?? {}).isStale = $ENTRY.isStale === true, true)'`;
+  '($CONTEXT.isFallback || ((globalThis.__openNextAls?.getStore() ?? {}).isStale = $ENTRY.isStale === true), true)'`;
 
 export const patchBackgroundRevalidation = {
   name: "patchBackgroundRevalidation",
