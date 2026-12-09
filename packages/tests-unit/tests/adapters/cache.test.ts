@@ -764,6 +764,111 @@ describe("CacheHandler", () => {
         expect(store.entryLastModified).toEqual(notFoundTime);
       });
 
+      it("Should not record an entry returned as a miss in the store", async () => {
+        globalThis.nextVersion = "16.4.1";
+        const store: Record<string, any> = {
+          pendingPromiseRunner: {
+            withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
+          },
+          writtenTags: new Set(),
+          requestCache: new RequestCache(),
+        };
+        (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
+        const pageTime = Date.now() - 10 * 1000;
+
+        incrementalCache.get
+          // No html: returned as a miss
+          .mockResolvedValueOnce({
+            value: { type: "page", json: {} },
+            lastModified: Date.now() - 20 * 1000,
+          })
+          .mockResolvedValueOnce({
+            value: { type: "page", html: "<h1>page</h1>", json: {} },
+            lastModified: pageTime,
+          });
+
+        expect(await cache.get("/no-html", { kindHint: "pages" })).toBeNull();
+        expect(store.lastModified).toBeUndefined();
+
+        await cache.get("/page", { kindHint: "pages" });
+        expect(store.lastModified).toEqual(pageTime);
+        expect(store.entryLastModified).toEqual(pageTime);
+      });
+
+      // A build time entry: the lifetime comes from the prerender manifest, and without
+      // `revalidate` the entry is kept until the next deployment.
+      it("Should return a notFound entry without revalidate", async () => {
+        globalThis.nextVersion = "16.4.1";
+        const entryTime = Date.now() - 365 * 24 * 3600 * 1000;
+        incrementalCache.get.mockResolvedValueOnce({
+          value: { type: "notFound" },
+          lastModified: entryTime,
+        });
+
+        const result = await cache.get("key", { kindHint: "pages" });
+
+        expect(result).toEqual({
+          value: null,
+          lastModified: entryTime,
+          cacheControl: undefined,
+        });
+      });
+
+      // Only in original mode: in next mode, the entry has no tags so it is never stale by tag.
+      it("Should return a stale notFound entry when its path is stale by tag", async () => {
+        globalThis.nextVersion = "16.4.1";
+        tagCache.isStale.mockResolvedValueOnce(true);
+        const store: Record<string, any> = {
+          pendingPromiseRunner: {
+            withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
+          },
+          writtenTags: new Set(),
+          requestCache: new RequestCache(),
+        };
+        (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
+        const entryTime = Date.now();
+        incrementalCache.get.mockResolvedValueOnce({
+          value: { type: "notFound", revalidate: 120 },
+          lastModified: entryTime,
+        });
+
+        const result = await cache.get("key", { kindHint: "pages" });
+
+        expect(result).toEqual({
+          value: null,
+          lastModified: Date.now() - 120 * 1000 - 1,
+          cacheControl: { revalidate: 120, expire: undefined },
+        });
+        expect(store.lastModified).toEqual(1);
+        expect(store.entryLastModified).toEqual(entryTime);
+      });
+
+      it("Should return null for a notFound entry revalidated in original mode", async () => {
+        globalThis.nextVersion = "16.4.1";
+        tagCache.getLastModified.mockResolvedValueOnce(-1);
+        const store: Record<string, any> = {
+          pendingPromiseRunner: {
+            withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
+          },
+          writtenTags: new Set(),
+          requestCache: new RequestCache(),
+        };
+        (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
+        incrementalCache.get.mockResolvedValueOnce({
+          value: { type: "notFound", revalidate: 120 },
+          lastModified: Date.now(),
+        });
+
+        const result = await cache.get("key", { kindHint: "pages" });
+
+        expect(tagCache.getLastModified).toHaveBeenCalledWith(
+          "key",
+          Date.now(),
+        );
+        expect(result).toBeNull();
+        expect(store.lastModified).toBeUndefined();
+      });
+
       it("Should return null when incremental cache fails", async () => {
         incrementalCache.get.mockRejectedValueOnce(new Error("Error"));
 

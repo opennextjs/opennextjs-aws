@@ -117,6 +117,10 @@ export type CachedFile =
   | {
       /** A page whose `getStaticProps` returned `notFound: true`. */
       type: "notFound";
+      /**
+       * Never written: Next.js stores no value for these pages, so they have no tags.
+       * Declared so that `meta` can be read on any entry.
+       */
       meta?: Meta;
     };
 
