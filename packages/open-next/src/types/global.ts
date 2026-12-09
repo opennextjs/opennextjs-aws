@@ -70,7 +70,7 @@ interface OpenNextRequestContext {
    */
   lastModified?: number;
   /**
-   * Whether Next.js served a stale cache entry, stale by tag or by time.
+   * Whether Next.js served a stale cache entry of the requested path, stale by tag or by time.
    *
    * Set by `patchBackgroundRevalidation` from the `isStale` verdict of the Next.js response cache,
    * read by `revalidateIfRequired` to queue the revalidation.
