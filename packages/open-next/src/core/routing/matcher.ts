@@ -806,7 +806,7 @@ function isForwardedServerAction(
  *
  * With i18n, the path may start with a locale (e.g. a localized rewrite destination), the default
  * locale is assumed otherwise. The `fallback: false` route regexes and the App Router keys have no
- * locale while the Pages Router keys do, so both the localized and unlocalized paths are checked.
+ * locale while the Pages Router keys do.
  *
  * A Server Action forwarded to an App Router page is not rewritten: Next.js runs it on a path
  * that is not pregenerated (see `isForwardedServerAction`).
@@ -846,15 +846,10 @@ export function handleFallbackFalse(
   if (localizedPath !== "/" && localizedPath.endsWith("/")) {
     localizedPath = localizedPath.slice(0, -1);
   }
-  // `localizedPath` starts with a locale when i18n is used. The route regexes
-  // have no locale, nor do the App Router keys of the prerendered routes.
-  const localeEnd = localizedPath.indexOf("/", 1);
-  const unlocalizedPath =
-    locales === undefined
-      ? localizedPath
-      : localeEnd === -1
-        ? "/"
-        : localizedPath.slice(localeEnd);
+  // With i18n, `localizedPath` always starts with a locale
+  const unlocalizedPath = locales
+    ? localizedPath.replace(/^\/[^/]+/, "") || "/"
+    : localizedPath;
   const routeFallback = prerenderedFallbackRoutes.some(([, { routeRegex }]) =>
     getCompiledRegExp(routeRegex).test(unlocalizedPath),
   );
@@ -880,9 +875,8 @@ export function handleFallbackFalse(
   let isPregenerated = false;
   try {
     // The prerender manifest keys routes by their decoded path while rawPath is percent-encoded.
-    isPregenerated = [localizedPath, unlocalizedPath].some((key) =>
-      Object.hasOwn(routes, decodePathParams(key)),
-    );
+    const key = routedTo?.type === "app" ? unlocalizedPath : localizedPath;
+    isPregenerated = Object.hasOwn(routes, decodePathParams(key));
   } catch {
     // A malformed escape sequence cannot name a prerendered route.
   }

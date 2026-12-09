@@ -5,15 +5,16 @@ import { describe, expect, it, vi } from "vitest";
 
 // With i18n, the route regexes and the App Router keys of the prerender manifest
 // have no locale while the Pages Router keys do.
+// Mirrors the pages-router example: `en`/`nl` locales and a root `/[[...page]]` catch-all.
 vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
-  NextConfig: { i18n: { locales: ["en", "fr"], defaultLocale: "en" } },
+  NextConfig: { i18n: { locales: ["en", "nl"], defaultLocale: "en" } },
   AppPathRoutesManifest: { "/app-ssg/[slug]/page": "/app-ssg/[slug]" },
   PagesManifest: {},
   RoutesManifest: {
     version: 3,
     pages404: true,
     caseSensitive: false,
-    locales: ["en", "fr"],
+    locales: ["en", "nl"],
     redirects: [],
     headers: [],
     rewrites: { beforeFiles: [], afterFiles: [], fallback: [] },
@@ -22,6 +23,7 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
       dynamic: [
         { page: "/app-ssg/[slug]", regex: "^/app\\-ssg/([^/]+?)(?:/)?$" },
         { page: "/ssg/[slug]", regex: "^/ssg/([^/]+?)(?:/)?$" },
+        { page: "/[[...page]]", regex: "^(?:/(.+?))?(?:/)?$" },
       ],
     },
   },
@@ -29,6 +31,7 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
 
 const prerenderManifest = {
   routes: {
+    "/en": { initialRevalidateSeconds: false },
     "/en/ssg/valid": { initialRevalidateSeconds: false },
     "/app-ssg/valid": { initialRevalidateSeconds: false },
   },
@@ -38,6 +41,7 @@ const prerenderManifest = {
       routeRegex: "^/app\\-ssg/([^/]+?)(?:/)?$",
       fallback: false,
     },
+    "/[[...page]]": { routeRegex: "^(?:/(.+?))?(?:/)?$", fallback: false },
   },
   preview: { previewModeId: "id" },
 } satisfies PrerenderManifest;
@@ -64,6 +68,8 @@ describe("handleFallbackFalse with i18n", () => {
     ["/en/ssg/valid/"],
     ["/app-ssg/valid"],
     ["/en/app-ssg/valid"],
+    ["/"],
+    ["/en"],
   ])("should serve the prerendered path %s", (rawPath) => {
     const event = createEvent(rawPath);
 
@@ -76,10 +82,14 @@ describe("handleFallbackFalse with i18n", () => {
   it.each([
     ["/ssg/missing"],
     ["/en/ssg/missing"],
-    ["/fr/ssg/missing"],
+    ["/nl/ssg/missing"],
     // Only prerendered for the default locale (`getStaticPaths` paths without a locale)
-    ["/fr/ssg/valid"],
+    ["/nl/ssg/valid"],
     ["/en/app-ssg/missing"],
+    // `/en` is the key of the default locale root, not of `/nl/en`
+    ["/nl"],
+    ["/nl/en"],
+    ["/nl/en/ssg/valid"],
   ])("should 404 the path %s that is not prerendered", (rawPath) => {
     const response = handleFallbackFalse(
       createEvent(rawPath),
