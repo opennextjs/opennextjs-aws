@@ -35,6 +35,7 @@ vi.mock("@opennextjs/aws/adapters/logger.js", () => ({
 const { handler, isRevalidationSuccess } = await import(
   "@opennextjs/aws/adapters/revalidate.js"
 );
+const { debug } = await import("@opennextjs/aws/adapters/logger.js");
 
 function mockHttpsResponse(
   statusCode: number,
@@ -79,14 +80,20 @@ describe("revalidate adapter", () => {
         statusCode: 404,
         headers: { "x-nextjs-cache": "REVALIDATED" },
       },
-      {
-        name: "200 PPR page with x-nextjs-postponed: 1 and no x-nextjs-cache",
-        statusCode: 200,
-        headers: { "x-nextjs-postponed": "1" },
-      },
     ])("accepts $name", ({ statusCode, headers }) => {
       expect(isRevalidationSuccess(statusCode, headers)).toBe(true);
+      expect(debug).not.toHaveBeenCalled();
     });
+
+    it.each([200, 307, 404])(
+      "accepts a %i PPR response with x-nextjs-postponed: 1 and no x-nextjs-cache, logged at the debug level",
+      (statusCode) => {
+        expect(
+          isRevalidationSuccess(statusCode, { "x-nextjs-postponed": "1" }),
+        ).toBe(true);
+        expect(debug).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it.each([
       {
