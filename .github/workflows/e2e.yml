@@ -223,6 +223,8 @@ jobs:
         working-directory: examples/sst
         env:
           OPEN_NEXT_PREBUILT: 1
+          # The invalidations are awaited in "Wait for the CloudFront invalidations"
+          OPEN_NEXT_NO_INVALIDATION_WAIT: 1
         run: npx sst deploy --stage e2e
 
       # Load app urls from .sst/output.json file
@@ -237,6 +239,28 @@ jobs:
           echo "APP_PAGES_ROUTER_URL=$APP_PAGES_ROUTER_URL" >> $GITHUB_ENV
           CACHE_COMPONENTS_APP_URL=$(jq -er '.["e2e-example-CacheComponents"].url' .sst/outputs.json)
           echo "CACHE_COMPONENTS_APP_URL=$CACHE_COMPONENTS_APP_URL" >> "$GITHUB_ENV"
+
+      # The deploy does not wait for the invalidations so that they complete while the other stacks deploy.
+      # Wait for them here so that the tests do not hit stale CloudFront responses.
+      # The distribution ids are looked up from the (public) domains to keep them out of the logs.
+      - name: Wait for the CloudFront invalidations
+        timeout-minutes: 5
+        run: |
+          for url in "$APP_ROUTER_URL" "$PAGES_ROUTER_URL" "$APP_PAGES_ROUTER_URL" "$CACHE_COMPONENTS_APP_URL"; do
+            domain="${url#https://}"
+            id=$(aws cloudfront list-distributions --output text \
+              --query "DistributionList.Items[?DomainName=='$domain'].Id | [0]")
+            if [ -z "$id" ] || [ "$id" = "None" ]; then
+              echo "No distribution found for $url"
+              exit 1
+            fi
+            # Invalidations are listed from the most recent to the oldest
+            until [ "$(aws cloudfront list-invalidations --distribution-id "$id" --max-items 10 --output text \
+              --query "length(InvalidationList.Items[?Status=='InProgress'])")" = "0" ]; do
+              sleep 2
+            done
+            echo "$url: invalidations completed after ${SECONDS}s"
+          done
 
       - name: Run e2e Test
         env:

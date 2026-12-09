@@ -219,8 +219,12 @@ export class OpenNextCdkReferenceImplementation extends Construct {
             action: "invoke",
             parameters: {
               FunctionName: insertFn.functionName,
+              // Changes on every deploy so that the tags are inserted for each deploy.
+              // The function ignores the payload.
+              Payload: JSON.stringify({ deployedAt: Date.now() }),
             },
-            physicalResourceId: PhysicalResourceId.of(Date.now().toString()),
+            // A stable id updates the resource in place instead of replacing (and deleting) it
+            physicalResourceId: PhysicalResourceId.of("revalidation-init"),
           },
           // Use the SDK of the Lambda runtime, installing the latest one at runtime takes a while
           installLatestAwsSdk: false,
@@ -251,6 +255,8 @@ export class OpenNextCdkReferenceImplementation extends Construct {
         destinationBucket: this.bucket,
         destinationKeyPrefix: copy.to,
         prune: false,
+        // The upload is CPU bound and the CPU scales with the memory (128 MiB by default)
+        memoryLimit: 1024,
       });
     }
     const origins = {
@@ -444,7 +450,8 @@ export class OpenNextCdkReferenceImplementation extends Construct {
         version: Date.now().toString(16) + Math.random().toString(16).slice(2),
         distributionId: this.distribution.distributionId,
         paths: ["/*"],
-        wait: true,
+        // Waiting can be done outside of the deploy (i.e. on CI)
+        wait: !process.env.OPEN_NEXT_NO_INVALIDATION_WAIT,
       },
     });
     resource.node.addDependency(policy);
