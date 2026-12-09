@@ -120,7 +120,9 @@ test.describe("Rewrite", () => {
   test("[routing parity] stops the rewrites at a prerendered fallback: false page", async ({
     page,
   }) => {
-    const response = await page.goto("/rewrite-chain-prerendered/?chain=1");
+    const response = await page.goto(
+      "/rewrite-chain-prerendered/?rewrite-chain-test=1",
+    );
 
     expect(response?.status()).toBe(200);
     await expect(page.locator("h1")).toHaveText("Static Fallback Page");
@@ -130,7 +132,9 @@ test.describe("Rewrite", () => {
   test("[routing parity] continues the rewrites past a fallback: false page that is not prerendered", async ({
     page,
   }) => {
-    const response = await page.goto("/rewrite-chain-not-prerendered/?chain=1");
+    const response = await page.goto(
+      "/rewrite-chain-not-prerendered/?rewrite-chain-test=1",
+    );
 
     expect(response?.status()).toBe(200);
     await expect(page.locator("h1")).toHaveText("SSR");

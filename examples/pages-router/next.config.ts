@@ -129,7 +129,7 @@ const nextConfig: NextConfig = {
     {
       source: "/fallback/:slug",
       destination: "/ssr",
-      has: [{ type: "query", key: "chain" }],
+      has: [{ type: "query", key: "rewrite-chain-test" }],
     },
   ],
   redirects: async () => [
