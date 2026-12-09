@@ -2,7 +2,12 @@ import crypto from "node:crypto";
 import type { OutgoingHttpHeaders } from "node:http";
 import { parse as parseQs, stringify as stringifyQs } from "node:querystring";
 
-import { BuildId, HtmlPages, NextConfig } from "config/index.js";
+import {
+  BuildId,
+  HtmlPages,
+  NextConfig,
+  PrerenderManifest,
+} from "config/index.js";
 import type { IncomingMessage } from "http/index.js";
 import { OpenNextNodeResponse } from "http/openNextResponse.js";
 import { getQueryFromIterator, parseHeaders } from "http/util.js";
@@ -25,10 +30,31 @@ import {
   ISR_HEADER,
   NEXTJS_CACHE_HEADER,
   NO_STORE_CACHE_CONTROL,
+  PRERENDER_REVALIDATE_HEADER,
   fixCacheControlForError,
 } from "../../utils/cacheHeaders.js";
 import { localizePath } from "./i18n/index.js";
 import { generateMessageGroupId } from "./queue.js";
+
+/**
+ * Whether the request is an ISR revalidation sent by OpenNext.
+ *
+ * `x-isr: 1` can be sent by any client, so the request must also send the preview mode id
+ * (only known at build time) in `x-prerender-revalidate`.
+ *
+ * @param headers The headers of the request
+ * @returns `true` for an ISR revalidation
+ */
+export function isISRRevalidationRequest(
+  headers: Record<string, string | undefined>,
+) {
+  const previewModeId = PrerenderManifest?.preview?.previewModeId;
+  return (
+    headers[ISR_HEADER] === "1" &&
+    !!previewModeId &&
+    headers[PRERENDER_REVALIDATE_HEADER] === previewModeId
+  );
+}
 
 /**
  *
@@ -511,8 +537,10 @@ export async function invalidateCDNOnRequest(
 ) {
   const { internalEvent, resolvedRoutes, initialURL } = params;
   const initialPath = new URL(initialURL).pathname;
-  const isIsrRevalidation = internalEvent.headers[ISR_HEADER] === "1";
-  if (!isIsrRevalidation && headers[NEXTJS_CACHE_HEADER] === "REVALIDATED") {
+  if (
+    !isISRRevalidationRequest(internalEvent.headers) &&
+    headers[NEXTJS_CACHE_HEADER] === "REVALIDATED"
+  ) {
     await globalThis.cdnInvalidationHandler.invalidatePaths([
       {
         initialPath,

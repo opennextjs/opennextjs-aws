@@ -18,6 +18,7 @@ import {
   getUrlParts,
   invalidateCDNOnRequest,
   isExternal,
+  isISRRevalidationRequest,
   normalizeLocationHeader,
   revalidateIfRequired,
   unescapeRegex,
@@ -30,6 +31,11 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
     basePath: "",
   },
   HtmlPages: [],
+  PrerenderManifest: {
+    preview: {
+      previewModeId: "preview-id",
+    },
+  },
 }));
 
 declare global {
@@ -105,6 +111,40 @@ describe("isExternal", () => {
     expect(isExternal("https://localhost:3001/path", "localhost:3000")).toBe(
       true,
     );
+  });
+});
+
+describe("isISRRevalidationRequest", () => {
+  it("is true with x-isr and the preview mode id", () => {
+    expect(
+      isISRRevalidationRequest({
+        "x-isr": "1",
+        "x-prerender-revalidate": "preview-id",
+      }),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["no header", {}],
+    ["x-isr alone", { "x-isr": "1" }],
+    [
+      "a wrong preview mode id",
+      { "x-isr": "1", "x-prerender-revalidate": "wrong" },
+    ],
+    ["the preview mode id alone", { "x-prerender-revalidate": "preview-id" }],
+  ])("is false with %s", (_, headers: Record<string, string>) => {
+    expect(isISRRevalidationRequest(headers)).toBe(false);
+  });
+
+  it("is false when the preview mode id is unknown", () => {
+    const preview = config.PrerenderManifest!.preview;
+    // @ts-expect-error - a build without a preview mode id
+    config.PrerenderManifest!.preview = undefined;
+    try {
+      expect(isISRRevalidationRequest({ "x-isr": "1" })).toBe(false);
+    } finally {
+      config.PrerenderManifest!.preview = preview;
+    }
   });
 });
 
@@ -1029,6 +1069,7 @@ describe("invalidateCDNOnRequest", () => {
           rawPath: "/path",
           headers: {
             "x-isr": "1",
+            "x-prerender-revalidate": "preview-id",
           },
         },
         initialURL: "http://localhost/path",

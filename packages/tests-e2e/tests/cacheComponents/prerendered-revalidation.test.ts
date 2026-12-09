@@ -59,6 +59,23 @@ test.describe("Prerendered PPR page revalidation", () => {
     await expectNewValue(page, path, regenerated);
   });
 
+  test("a spoofed x-isr header does not prevent the regeneration", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(60000);
+    const path = "/use-cache/prerendered/spoofed-isr";
+    const initial = await readValue(page, path);
+
+    const response = await request.get("/api/revalidate-stale?id=spoofed-isr");
+    expect(await response.text()).toEqual("DONE");
+
+    // An ISR revalidation does not queue a revalidation of the page: without the preview
+    // mode id, `x-isr` must not mark these requests as ISR revalidations.
+    await page.setExtraHTTPHeaders({ "x-isr": "1" });
+    await expectNewValue(page, path, initial);
+  });
+
   test("updateTag in a server action regenerates the page", async ({
     page,
   }) => {
