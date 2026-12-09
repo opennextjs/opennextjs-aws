@@ -351,7 +351,19 @@ export function addOpenNextHeader(headers: OutgoingHttpHeaders) {
 }
 
 /**
+ * Queues the background revalidation of a page served from a stale cache entry.
  *
+ * `patchBackgroundRevalidation` records in the request store whether Next.js served a stale
+ * entry. It is needed for a resumed PPR page: Next.js does not set `x-nextjs-cache` on a response
+ * with a postponed part. `x-nextjs-cache: STALE` is still checked in case the patch did not apply.
+ *
+ * Nothing is queued while handling a revalidation request, so revalidations can not loop.
+ * Errors from the queue are logged and not thrown.
+ *
+ * @param host The host of the request
+ * @param rawPath The path of the request
+ * @param headers The headers of the response
+ * @param req The request, used to revalidate the rewritten URL
  * @__PURE__
  */
 export async function revalidateIfRequired(
@@ -360,7 +372,12 @@ export async function revalidateIfRequired(
   headers: OutgoingHttpHeaders,
   req?: IncomingMessage,
 ) {
-  if (headers[NEXTJS_CACHE_HEADER] === "STALE") {
+  const store = globalThis.__openNextAls.getStore();
+  // A revalidation must not queue another one
+  if (store?.isISRRevalidation) {
+    return;
+  }
+  if (store?.isStale === true || headers[NEXTJS_CACHE_HEADER] === "STALE") {
     // If the URL is rewritten, revalidation needs to be done on the rewritten URL.
     // - Link to Next.js doc: https://nextjs.org/docs/pages/building-your-application/data-fetching/incremental-static-regeneration#on-demand-revalidation
     // - Link to NextInternalRequestMeta: https://github.com/vercel/next.js/blob/57ab2818b93627e91c937a130fb56a36c41629c3/packages/next/src/server/request-meta.ts#L11
@@ -378,21 +395,18 @@ export async function revalidateIfRequired(
         : internalMeta?._nextRewroteUrl
       : rawPath;
 
-    // We need to pass etag to the revalidation queue to try to bypass the default 5 min deduplication window.
+    // Include the entry's `lastModified` and `etag` in `MessageDeduplicationId` so that
+    // concurrent requests to the same stale entry deduplicate, while a regenerated entry gets a
+    // new id and is not dropped by SQS FIFO's 5-minute deduplication window.
     // https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/using-messagededuplicationid-property.html
-    // If you need to have a revalidation happen more frequently than 5 minutes,
-    // your page will need to have a different etag to bypass the deduplication window.
-    // If data has the same etag during these 5 min dedup window, it will be deduplicated and not revalidated.
     try {
       const hash = (str: string) =>
         crypto.createHash("md5").update(str).digest("hex");
 
-      const store = globalThis.__openNextAls.getStore();
-      // `1` when the entry is stale by tag, so that the deduplication id is the same for every copy of the entry
       const lastModified = store?.lastModified ?? 0;
 
-      // For some weird cases, lastModified is not set, haven't been able to figure out yet why
-      // For those cases we add the etag to the deduplication id, it might help
+      // For some weird cases, lastModified is not set, haven't been able to figure out yet why.
+      // For those cases we also include the etag in the deduplication id.
       const eTag = `${headers.etag ?? headers.ETag ?? ""}`;
 
       await globalThis.queue.send({
@@ -401,7 +415,7 @@ export async function revalidateIfRequired(
           url: revalidateUrl,
           eTag,
           // The time of the entry, so that the queue can skip it when it was revalidated since
-          lastModified: store?.entryLastModified ?? lastModified,
+          lastModified,
         },
         MessageDeduplicationId: hash(`${rawPath}-${lastModified}-${eTag}`),
         MessageGroupId: generateMessageGroupId(rawPath),

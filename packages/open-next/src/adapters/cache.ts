@@ -291,12 +291,11 @@ export default class Cache {
 
       const store = globalThis.__openNextAls.getStore();
       if (value !== null && store && store.lastModified === undefined) {
-        // The sentinel is kept as is in the store so that the revalidation queue keeps
-        // deduplicating every stale request for the same path. The queue gets the real time.
+        // The real time of the entry is kept for the revalidation queue, not the offset value
+        // reported to Next.js for a stale entry.
         // Only the first entry returned for a request is recorded: a subsequent read (i.e. the
         // custom `/404` page rendered for a cached `notFound` entry) must not overwrite it.
-        store.lastModified = _isStale ? 1 : entryLastModified;
-        store.entryLastModified = entryLastModified;
+        store.lastModified = entryLastModified;
       }
 
       return value;

@@ -1,4 +1,5 @@
 /* eslint-disable sonarjs/no-duplicate-string */
+import crypto from "node:crypto";
 import * as config from "@opennextjs/aws/adapters/config/index.js";
 import { NextConfig } from "@opennextjs/aws/adapters/config/index.js";
 import {
@@ -831,29 +832,80 @@ describe("revalidateIfRequired", () => {
     });
   });
 
-  it("should send the time of an entry stale by tag and dedupe on the sentinel", async () => {
+  it("should dedupe on the path, the time of the entry and the etag", async () => {
+    sendMock.mockClear();
+    globalThis.__openNextAls.getStore.mockReturnValue({
+      lastModified: 1000,
+      isStale: true,
+    });
+    await revalidateIfRequired("localhost", "/path", { etag: "etag" });
+
+    const [[message]] = sendMock.mock.calls;
+    expect(message.MessageBody.lastModified).toBe(1000);
+    expect(message.MessageDeduplicationId).toBe(
+      crypto.createHash("md5").update("/path-1000-etag").digest("hex"),
+    );
+  });
+
+  it("should send to queue when Next.js served a stale entry", async () => {
+    // Next.js does not set x-nextjs-cache on a response with a postponed part
     const headers: Record<string, string> = {
-      "x-nextjs-cache": "STALE",
-      etag: "etag",
+      "x-nextjs-postponed": "1",
     };
     sendMock.mockClear();
     globalThis.__openNextAls.getStore.mockReturnValue({
-      lastModified: 1,
-      entryLastModified: 1000,
+      lastModified: 1000,
+      isStale: true,
     });
     await revalidateIfRequired("localhost", "/path", headers);
 
-    globalThis.__openNextAls.getStore.mockReturnValue({
-      lastModified: 1,
-      entryLastModified: 2000,
+    expect(sendMock).toHaveBeenCalledWith({
+      MessageBody: {
+        host: "localhost",
+        url: "/path",
+        eTag: expect.any(String),
+        lastModified: 1000,
+      },
+      MessageDeduplicationId: expect.any(String),
+      MessageGroupId: expect.any(String),
     });
-    await revalidateIfRequired("localhost", "/path", headers);
-
-    const [first, second] = sendMock.mock.calls.map(([msg]) => msg);
-    expect(first.MessageBody.lastModified).toBe(1000);
-    expect(second.MessageBody.lastModified).toBe(2000);
-    expect(first.MessageDeduplicationId).toBe(second.MessageDeduplicationId);
   });
+
+  it.each([
+    { name: "a fresh entry", store: { lastModified: 1000, isStale: false } },
+    // i.e. an expired entry, rendered again by Next.js
+    { name: "no entry", store: { lastModified: 1000 } },
+  ])(
+    "should not send to queue when Next.js served $name",
+    async ({ store }) => {
+      const headers: Record<string, string> = {
+        "x-nextjs-postponed": "1",
+      };
+      sendMock.mockClear();
+      globalThis.__openNextAls.getStore.mockReturnValue(store);
+      await revalidateIfRequired("localhost", "/path", headers);
+
+      expect(sendMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { name: "x-nextjs-cache: STALE", headers: { "x-nextjs-cache": "STALE" } },
+    // Next.js served a stale entry without reporting it in x-nextjs-cache
+    { name: "a postponed response", headers: { "x-nextjs-postponed": "1" } },
+  ])(
+    "should not send to queue while handling a revalidation with $name",
+    async ({ headers }) => {
+      sendMock.mockClear();
+      globalThis.__openNextAls.getStore.mockReturnValue({
+        isISRRevalidation: true,
+        isStale: true,
+      });
+      await revalidateIfRequired("localhost", "/path", headers);
+
+      expect(sendMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("should not throw when send fails", async () => {
     const headers: Record<string, string> = {

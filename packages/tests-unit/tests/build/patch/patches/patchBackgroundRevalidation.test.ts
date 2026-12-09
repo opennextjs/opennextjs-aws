@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { patchCode } from "@opennextjs/aws/build/patch/astCodePatcher.js";
 import {
   patchBackgroundRevalidation,
@@ -40,37 +41,37 @@ const codeToPatchMinified =
 
 describe("patchBackgroundRevalidation", () => {
   it("Should patch code", () => {
-    expect(
-      patchCode(codeToPatch, rule),
-    ).toMatchInlineSnapshot(`"if (cachedResponse && !isOnDemandRevalidate) {
-                    var _cachedResponse_value;
-                    if (((_cachedResponse_value = cachedResponse.value) == null ? void 0 : _cachedResponse_value.kind) === _types.CachedRouteKind.FETCH) {
-                        throw new Error(\`invariant: unexpected cachedResponse of kind fetch in response cache\`);
-                    }
-                    resolve({
-                        ...cachedResponse,
-                        revalidate: cachedResponse.curRevalidate
-                    });
-                    resolved = true;
-                    if (true) {
-                        // The cached value is still valid, so we don't need
-                        // to update it yet.
-                        return null;
-                    }
-                }"`);
+    expect(patchCode(codeToPatch, rule)).toMatchInlineSnapshot(`
+      "if (cachedResponse && !isOnDemandRevalidate) {
+                          var _cachedResponse_value;
+                          if (((_cachedResponse_value = cachedResponse.value) == null ? void 0 : _cachedResponse_value.kind) === _types.CachedRouteKind.FETCH) {
+                              throw new Error(\`invariant: unexpected cachedResponse of kind fetch in response cache\`);
+                          }
+                          resolve({
+                              ...cachedResponse,
+                              revalidate: cachedResponse.curRevalidate
+                          });
+                          resolved = true;
+                          if ((context.isFallback || ((globalThis.__openNextAls?.getStore() ?? {}).isStale = !!cachedResponse.isStale), true)) {
+                              // The cached value is still valid, so we don't need
+                              // to update it yet.
+                              return null;
+                          }
+                      }"
+    `);
   });
 
   it("Should patch code on Next 16", () => {
-    expect(
-      patchCode(codeToPatchNext16, rule),
-    ).toMatchInlineSnapshot(`"if (previousIncrementalCacheEntry && !context.isOnDemandRevalidate && previousIncrementalCacheEntry.isStale !== -1) {
-                    resolve(previousIncrementalCacheEntry);
-                    resolved = true;
-                    if (true) {
-                        // The cached value is still valid, so we don't need to update it yet.
-                        return previousIncrementalCacheEntry;
-                    }
-                }"`);
+    expect(patchCode(codeToPatchNext16, rule)).toMatchInlineSnapshot(`
+      "if (previousIncrementalCacheEntry && !context.isOnDemandRevalidate && previousIncrementalCacheEntry.isStale !== -1) {
+                          resolve(previousIncrementalCacheEntry);
+                          resolved = true;
+                          if ((context.isFallback || ((globalThis.__openNextAls?.getStore() ?? {}).isStale = !!previousIncrementalCacheEntry.isStale), true)) {
+                              // The cached value is still valid, so we don't need to update it yet.
+                              return previousIncrementalCacheEntry;
+                          }
+                      }"
+    `);
   });
 
   it("Should not match the outer `isStale !== -1` guard", () => {
@@ -83,8 +84,26 @@ describe("patchBackgroundRevalidation", () => {
 
   it("Should patch the minified code of the compiled runtimes", () => {
     expect(patchCode(codeToPatchMinified, rule)).toMatchInlineSnapshot(
-      `"if((a=await r.incrementalCache.get(e,{isFallback:r.isFallback}))&&!r.isOnDemandRevalidate&&-1!==a.isStale&&(n(a),i=!0,true))return a;let s=await this.revalidate(e,r.incrementalCache,t,a,i);"`,
+      `"if((a=await r.incrementalCache.get(e,{isFallback:r.isFallback}))&&!r.isOnDemandRevalidate&&-1!==a.isStale&&(n(a),i=!0,(r.isFallback || ((globalThis.__openNextAls?.getStore() ?? {}).isStale = !!a.isStale), true)))return a;let s=await this.revalidate(e,r.incrementalCache,t,a,i);"`,
     );
+  });
+
+  // Before Next 16.3 there is no outer `isStale !== -1` guard: an expired entry is served stale
+  it("Should record an expired entry as stale before Next 16.3", () => {
+    const store: { isStale?: boolean } = {};
+    const handleGet = runInNewContext(
+      `(function (cachedResponse, isOnDemandRevalidate, context, resolve) {
+        ${patchCode(codeToPatch, rule)}
+      })`,
+      {
+        __openNextAls: { getStore: () => store },
+        _types: { CachedRouteKind: { FETCH: "FETCH" } },
+      },
+    );
+
+    handleGet({ isStale: -1 }, false, {}, () => {});
+
+    expect(store.isStale).toBe(true);
   });
 
   it("Should accept dollar signs in minified context identifiers", () => {
