@@ -1,6 +1,10 @@
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
+  // The deployed tests mostly wait on the network and on ISR timers so they can use more workers than CPUs
+  workers: process.env.E2E_WORKERS
+    ? Number(process.env.E2E_WORKERS)
+    : undefined,
   projects: [
     {
       name: "appRouter",

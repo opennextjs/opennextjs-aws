@@ -176,21 +176,15 @@ jobs:
         run: pnpm install
 
       # Install latest nextjs version
-      - name: Install Nextjs in app-router
-        working-directory: examples/app-router
-        run: pnpm add next@${{ needs.check_next_version.outputs.previousNextVersion }}
-
-      - name: Install Nextjs in pages-router
-        working-directory: examples/pages-router
-        run: pnpm add next@${{ needs.check_next_version.outputs.previousNextVersion }}
-
-      - name: Install Nextjs in app-pages-router
-        working-directory: examples/app-pages-router
-        run: pnpm add next@${{ needs.check_next_version.outputs.previousNextVersion }}
-
-      - name: Install Nextjs in cache-components
-        working-directory: examples/cache-components
-        run: pnpm add next@${{ needs.check_next_version.outputs.previousNextVersion }}
+      # A single `pnpm add` resolves the workspace once for all the examples
+      - name: Install Nextjs in the examples
+        run: >-
+          pnpm
+          --filter app-router
+          --filter pages-router
+          --filter app-pages-router
+          --filter cache-components
+          add next@${{ needs.check_next_version.outputs.previousNextVersion }}
 
       # Setup playwright
       - name: Setup Playwright
@@ -232,6 +226,8 @@ jobs:
           echo "CACHE_COMPONENTS_APP_URL=$CACHE_COMPONENTS_APP_URL" >> "$GITHUB_ENV"
 
       - name: Run e2e Test
+        env:
+          E2E_WORKERS: 8
         run: npm run e2e:test
 
       - name: Archive
