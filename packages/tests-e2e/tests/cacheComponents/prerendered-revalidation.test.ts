@@ -3,7 +3,7 @@ import { type Page, expect, test } from "@playwright/test";
 // A page prerendered at build time with a static shell and a postponed hole. After its
 // tag is invalidated or its `revalidate` time has elapsed, a stale response is allowed while
 // the entry regenerates in the background, but the new value must show up within a few
-// requests and then stay.
+// requests. A value regenerated after a tag invalidation must then stay.
 async function readValue(
   page: Page,
   path: string,
@@ -20,6 +20,8 @@ async function expectNewValue(
   path: string,
   initial: string | null,
   testId?: string,
+  // `false` for a short `revalidate`: the entry can be regenerated again before the next read
+  expectCached = true,
 ) {
   let current: string | null = initial;
   for (let attempt = 0; attempt < 15 && current === initial; attempt++) {
@@ -28,8 +30,10 @@ async function expectNewValue(
   }
   expect(current).not.toEqual(initial);
 
-  // The regenerated entry is cached: later requests keep serving it.
-  expect(await readValue(page, path, testId)).toEqual(current);
+  if (expectCached) {
+    // The regenerated entry is cached: later requests keep serving it.
+    expect(await readValue(page, path, testId)).toEqual(current);
+  }
   return current;
 }
 
@@ -77,6 +81,6 @@ test.describe("Prerendered PPR page revalidation", () => {
     // The value is cached with a 5 seconds `revalidate`
     const initial = await readValue(page, path, "isr");
 
-    await expectNewValue(page, path, initial, "isr");
+    await expectNewValue(page, path, initial, "isr", false);
   });
 });
