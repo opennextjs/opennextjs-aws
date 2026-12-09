@@ -175,22 +175,27 @@ describe("OpenNextNodeResponse destroy", () => {
 });
 
 describe("OpenNextNodeResponse setHeader", () => {
-  it("preserves x-nextjs-cache: STALE when overwritten on the same response", () => {
+  // The second value simulates a custom `/404` page with `getStaticProps`, rendered on the
+  // same response for a cached `notFound` entry, setting its own cache status.
+  it.each([
+    ["STALE", "HIT"],
+    ["HIT", "STALE"],
+    ["MISS", "HIT"],
+  ])("keeps the first x-nextjs-cache value (%s, then %s)", (first, second) => {
     const { res } = setup();
 
-    res.setHeader("x-nextjs-cache", "STALE");
-    // Simulates a custom `/404` page with `getStaticProps` setting its own status
-    res.setHeader("x-nextjs-cache", "HIT");
+    res.setHeader("x-nextjs-cache", first);
+    res.setHeader("X-Nextjs-Cache", second);
 
-    expect(res.getHeader("x-nextjs-cache")).toBe("STALE");
+    expect(res.getHeader("x-nextjs-cache")).toBe(first);
   });
 
-  it("replaces non-STALE x-nextjs-cache values normally", () => {
+  it("still replaces the other headers", () => {
     const { res } = setup();
 
-    res.setHeader("x-nextjs-cache", "MISS");
-    res.setHeader("x-nextjs-cache", "HIT");
+    res.setHeader("cache-control", "s-maxage=1");
+    res.setHeader("cache-control", "s-maxage=2");
 
-    expect(res.getHeader("x-nextjs-cache")).toBe("HIT");
+    expect(res.getHeader("cache-control")).toBe("s-maxage=2");
   });
 });

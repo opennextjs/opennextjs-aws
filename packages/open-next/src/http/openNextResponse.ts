@@ -115,10 +115,10 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
   /**
    * Sets a response header, replacing any existing value.
    *
-   * Keeps `x-nextjs-cache: STALE` if a subsequent render on the same response
-   * (such as a custom `/404` page with `getStaticProps` rendered for a stale
-   * `notFound` entry) sets a different cache status, so background revalidation
-   * still triggers.
+   * `x-nextjs-cache` is the exception: the first value set is kept. It is the cache status of
+   * the requested page, which a nested render on the same response must not replace (i.e. the
+   * custom `/404` page with `getStaticProps` rendered for a cached `notFound` entry sets its own
+   * status). OpenNext uses it to decide whether the requested page is revalidated.
    *
    * @param name Header name
    * @param value Header value or values
@@ -130,7 +130,7 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
       return this;
     }
     const key = name.toLowerCase();
-    if (key === NEXTJS_CACHE_HEADER && this.headers[key] === "STALE") {
+    if (key === NEXTJS_CACHE_HEADER && this.headers[key] !== undefined) {
       return this;
     }
     if (key === SET_COOKIE_HEADER) {
@@ -140,7 +140,7 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
         this._cookies = [value];
       }
     }
-    // Replace any existing header value (except `x-nextjs-cache: STALE` above)
+    // Replace any existing header value (except `x-nextjs-cache` above)
     // See https://nodejs.org/docs/latest-v18.x/api/http.html#responsesetheadername-value
     this.headers[key] = value;
 
