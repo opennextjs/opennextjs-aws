@@ -4,7 +4,6 @@ import {
   FunctionsConfigManifest,
   MiddlewareManifest,
   NextConfig,
-  PrerenderManifest,
 } from "config/index.js";
 import { parseSetCookieHeader } from "http/util.js";
 import type {
@@ -12,7 +11,6 @@ import type {
   InternalResult,
   MiddlewareEvent,
 } from "types/open-next.js";
-import { ISR_HEADER, PRERENDER_REVALIDATE_HEADER } from "utils/cacheHeaders.js";
 import { emptyReadableStream } from "utils/stream.js";
 
 import { getQueryFromSearchParams } from "../../overrides/converters/utils.js";
@@ -21,6 +19,7 @@ import {
   convertBodyToReadableStream,
   getMiddlewareMatch,
   isExternal,
+  isISRRevalidationRequest,
   normalizeLocationHeader,
 } from "./util.js";
 
@@ -75,15 +74,8 @@ export async function handleMiddleware(
 ): Promise<MiddlewareEvent | InternalResult> {
   const headers = internalEvent.headers;
 
-  // We bypass the middleware if the request is internal
-  // We should only do that if the request has the correct `x-prerender-revalidate` header
-  // The `x-prerender-revalidate` header is set at build time and should be safe to trust
-  if (
-    headers[ISR_HEADER] &&
-    headers[PRERENDER_REVALIDATE_HEADER] ===
-      PrerenderManifest?.preview?.previewModeId
-  )
-    return internalEvent;
+  // We bypass the middleware for ISR revalidations
+  if (isISRRevalidationRequest(headers)) return internalEvent;
 
   // Localized with the preferred locale and passed to the middleware.
   const normalizedPath = localizePath(internalEvent);

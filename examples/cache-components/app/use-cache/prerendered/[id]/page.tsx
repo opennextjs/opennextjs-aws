@@ -6,7 +6,11 @@ import { updatePrerenderedTag } from "./actions";
 // Prerendered at build time: the tagged `use cache` value is part of the static shell and
 // the request-dependent part is a postponed hole, so a revalidation regenerates a PPR entry.
 export function generateStaticParams() {
-  return [{ id: "route-handler" }, { id: "server-action" }];
+  return [
+    { id: "route-handler" },
+    { id: "server-action" },
+    { id: "spoofed-isr" },
+  ];
 }
 
 async function RequestHeader() {
