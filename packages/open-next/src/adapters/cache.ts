@@ -247,6 +247,14 @@ export default class Cache {
 
       const cacheData = cachedEntry.value;
 
+      if (
+        cacheData.type === "notFound" &&
+        globalThis.openNextConfig.cachePagesNotFound === false
+      ) {
+        // An entry written before `cachePagesNotFound` was disabled
+        return null;
+      }
+
       const tags = getTagsFromValue(cacheData);
       const entryLastModified = cachedEntry.lastModified ?? Date.now();
       const _hasBeenRevalidated = cachedEntry.shouldBypassTagCache
@@ -455,11 +463,15 @@ export default class Cache {
       if (data === null || data === undefined) {
         // Next.js sets a `null` value for a page whose `getStaticProps` returned
         // `notFound: true`, and keeps it as a cached not found.
-        await globalThis.incrementalCache.set(
-          key,
-          { type: "notFound", ...cacheControl },
-          "cache",
-        );
+        if (globalThis.openNextConfig.cachePagesNotFound === false) {
+          await globalThis.incrementalCache.delete(key);
+        } else {
+          await globalThis.incrementalCache.set(
+            key,
+            { type: "notFound", ...cacheControl },
+            "cache",
+          );
+        }
       } else {
         switch (data.kind) {
           case "ROUTE":

@@ -869,6 +869,21 @@ describe("CacheHandler", () => {
         expect(store.lastModified).toBeUndefined();
       });
 
+      it("Should return null for a notFound entry when cachePagesNotFound is false", async () => {
+        globalThis.nextVersion = "16.4.1";
+        globalThis.openNextConfig.cachePagesNotFound = false;
+        incrementalCache.get.mockResolvedValueOnce({
+          value: { type: "notFound", revalidate: 120 },
+          lastModified: Date.now(),
+          onTagCacheResult,
+        });
+
+        const result = await cache.get("key", { kindHint: "pages" });
+
+        expect(result).toBeNull();
+        expect(onTagCacheResult).not.toHaveBeenCalled();
+      });
+
       it("Should return null when incremental cache fails", async () => {
         incrementalCache.get.mockRejectedValueOnce(new Error("Error"));
 
@@ -1374,6 +1389,18 @@ describe("CacheHandler", () => {
         );
       },
     );
+
+    it("Should delete the entry for a not found page when cachePagesNotFound is false", async () => {
+      globalThis.openNextConfig.cachePagesNotFound = false;
+
+      await cache.set("key", null as any, {
+        cacheControl: { revalidate: 120, expire: 3600 },
+      });
+      await awaitDetachedWrites();
+
+      expect(incrementalCache.set).not.toHaveBeenCalled();
+      expect(incrementalCache.delete).toHaveBeenCalledWith("key");
+    });
 
     it("Should set cache when for ROUTE", async () => {
       await cache.set("key", {
