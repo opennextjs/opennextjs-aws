@@ -209,6 +209,11 @@ jobs:
 
       # Build the apps in parallel, the stacks would otherwise build them sequentially
       - name: Build the example apps
+        env:
+          # Part of the hash of the apps `build` task (see turbo.json) so that they are built on every run.
+          # A build restored from the turbo cache would re-use the build id of a previous run,
+          # and so its cache entries (S3/DynamoDB) left on the shared e2e stage.
+          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: >-
           pnpm
           --parallel
