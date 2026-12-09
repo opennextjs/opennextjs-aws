@@ -30,6 +30,7 @@ import {
   ISR_HEADER,
   NEXTJS_CACHE_HEADER,
   NO_STORE_CACHE_CONTROL,
+  OPEN_NEXT_REVALIDATED_HEADER,
   PRERENDER_REVALIDATE_HEADER,
   fixCacheControlForError,
 } from "../../utils/cacheHeaders.js";
@@ -377,6 +378,21 @@ export function addOpenNextHeader(headers: OutgoingHttpHeaders) {
 }
 
 /**
+ * Marks the response to an ISR revalidation request.
+ *
+ * The request store only flags a request as an ISR revalidation when it sent the preview mode id,
+ * so the header proves to the revalidation queue that Next.js handled the request as an on-demand
+ * revalidation.
+ *
+ * @param headers The response headers, mutated in place
+ */
+export function addRevalidatedHeader(headers: OutgoingHttpHeaders) {
+  if (globalThis.__openNextAls?.getStore()?.isISRRevalidation) {
+    headers[OPEN_NEXT_REVALIDATED_HEADER] = "1";
+  }
+}
+
+/**
  * Queues the background revalidation of a page served from a stale cache entry.
  *
  * `patchBackgroundRevalidation` records in the request store whether Next.js served a stale
@@ -514,6 +530,7 @@ export function createServerResponse(
       fixCacheHeaderForHtmlPages(internalEvent, _headers);
       fixSWRCacheHeader(_headers);
       addOpenNextHeader(_headers);
+      addRevalidatedHeader(_headers);
       fixISRHeaders(_headers);
     },
     async (_headers) => {

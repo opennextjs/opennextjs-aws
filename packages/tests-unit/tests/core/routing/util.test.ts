@@ -4,6 +4,7 @@ import * as config from "@opennextjs/aws/adapters/config/index.js";
 import { NextConfig } from "@opennextjs/aws/adapters/config/index.js";
 import {
   addOpenNextHeader,
+  addRevalidatedHeader,
   constructNextUrl,
   convertBodyToReadableStream,
   convertFromQueryString,
@@ -782,6 +783,28 @@ describe("fixSWRCacheHeader", () => {
     expect(headers).toEqual({
       "cache-control": "stale-while-revalidate=123",
     });
+  });
+});
+
+describe("addRevalidatedHeader", () => {
+  it.each([
+    [true, { "x-opennext-revalidated": "1" }],
+    [false, {}],
+    [undefined, {}],
+  ])("with isISRRevalidation %s", (isISRRevalidation, expected) => {
+    globalThis.__openNextAls = {
+      getStore: () => ({ isISRRevalidation }),
+    };
+    const headers = {};
+    addRevalidatedHeader(headers);
+    expect(headers).toEqual(expected);
+  });
+
+  it("adds nothing outside of a request", () => {
+    globalThis.__openNextAls = { getStore: () => undefined };
+    const headers = {};
+    addRevalidatedHeader(headers);
+    expect(headers).toEqual({});
   });
 });
 
