@@ -506,6 +506,18 @@ export interface OpenNextConfig {
    */
   dangerous?: DangerousOptions;
   /**
+   * Cache the Pages Router pages whose `getStaticProps` returns `notFound: true`, as `next start` does.
+   *
+   * Each path that is not found (e.g. `/blog/[slug]` requested with an unknown slug) is stored in
+   * the incremental cache. Set it to `false` to render these paths on every request instead, e.g.
+   * when random paths could fill the cache.
+   *
+   * Return `revalidate` along with `notFound: true` so that a path created later stops being a 404:
+   * without it, the cached 404 is kept until the next deployment.
+   * @default true
+   */
+  cachePagesNotFound?: boolean;
+  /**
    * The command to build the Next.js app.
    * @default `npm run build`, `yarn build`, or `pnpm build` based on the lock file found in the app's directory or any of its parent directories.
    * @example

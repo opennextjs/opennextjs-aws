@@ -228,6 +228,15 @@ export default class Cache {
     }
   }
 
+  /**
+   * Reads a page or route entry from the incremental cache.
+   *
+   * The first entry returned for a request is recorded in the request store, for the
+   * revalidation queue.
+   *
+   * @param key The cache key.
+   * @return The value for Next.js, or `null` for a miss (including when the read fails).
+   */
   async getIncrementalCache(key: string): Promise<CacheHandlerValue | null> {
     try {
       const cachedEntry = await globalThis.incrementalCache.get(key, "cache");
@@ -238,9 +247,16 @@ export default class Cache {
 
       const cacheData = cachedEntry.value;
 
-      const meta = cacheData.meta;
+      if (
+        cacheData.type === "notFound" &&
+        globalThis.openNextConfig.cachePagesNotFound === false
+      ) {
+        // An entry written before `cachePagesNotFound` was disabled
+        return null;
+      }
+
       const tags = getTagsFromValue(cacheData);
-      let _lastModified = cachedEntry.lastModified ?? Date.now();
+      const entryLastModified = cachedEntry.lastModified ?? Date.now();
       const _hasBeenRevalidated = cachedEntry.shouldBypassTagCache
         ? false
         : await hasBeenRevalidated(key, tags, cachedEntry);
@@ -254,128 +270,164 @@ export default class Cache {
 
       const _isStale = cachedEntry.shouldBypassTagCache
         ? false
-        : await isStale(key, tags, _lastModified);
+        : await isStale(key, tags, entryLastModified);
 
       await reportTagCacheResult(cachedEntry, {
         hasBeenRevalidated: false,
         isStaleFromTag: _isStale,
       });
 
-      const store = globalThis.__openNextAls.getStore();
-      if (store) {
-        // Keep the real time of the entry in the store for the revalidation queue,
-        // before offsetting `_lastModified` below to signal staleness to Next.js.
-        store.lastModified = _lastModified;
-      }
-      if (_isStale) {
-        _lastModified = getStaleLastModified(cacheData.revalidate);
-      }
-
       const _cacheControl = getCacheControl(cacheData, _isStale);
       await recordCacheControl(key, _cacheControl);
 
-      if (cacheData?.type === "route") {
-        return {
-          lastModified: _lastModified,
-          cacheControl: _cacheControl,
-          value: {
-            kind: compareSemver(globalThis.nextVersion, ">=", "15.0.0")
-              ? "APP_ROUTE"
-              : "ROUTE",
-            body: Buffer.from(
-              cacheData.body ?? Buffer.alloc(0),
-              isBinaryContentType(String(meta?.headers?.["content-type"]))
-                ? "base64"
-                : "utf8",
-            ),
-            status: meta?.status,
-            headers: meta?.headers,
-          },
-        } as CacheHandlerValue;
+      const value = this.toCacheHandlerValue(
+        key,
+        cacheData,
+        _isStale
+          ? getStaleLastModified(cacheData.revalidate)
+          : entryLastModified,
+        _cacheControl,
+      );
+
+      const store = globalThis.__openNextAls.getStore();
+      if (value !== null && store && store.lastModified === undefined) {
+        // The real time of the entry is kept for the revalidation queue, not the offset value
+        // reported to Next.js for a stale entry.
+        // Only the first entry returned for a request is recorded: a subsequent read (i.e. the
+        // custom `/404` page rendered for a cached `notFound` entry) must not overwrite it.
+        store.lastModified = entryLastModified;
       }
-      if (cacheData?.type === "page" || cacheData?.type === "app") {
-        // Without the html there is no valid value to return, so we report a miss and let
-        // the server render the page. Next.js behaves the same way, its file system cache
-        // reads the `.html` file first and turns a read failure into a miss.
-        //
-        // The check is on `undefined` and not on falsiness because an empty string is a
-        // valid value: a PPR route with an empty static shell has an empty `.html` file.
-        if (cacheData.html === undefined) {
-          warn("No html in the cache entry", key);
-          return null;
-        }
-        if (
-          compareSemver(globalThis.nextVersion, ">=", "15.0.0") &&
-          cacheData?.type === "app"
-        ) {
-          const segmentData = new Map<string, Buffer>();
-          if (cacheData.segmentData) {
-            for (const [segmentPath, segmentContent] of Object.entries(
-              cacheData.segmentData ?? {},
-            )) {
-              segmentData.set(segmentPath, Buffer.from(segmentContent));
-            }
-          }
-          return {
-            lastModified: _lastModified,
-            cacheControl: _cacheControl,
-            value: {
-              kind: "APP_PAGE",
-              html: cacheData.html,
-              // `rsc` is absent when the build collected neither a `.rsc` nor a
-              // `.prefetch.rsc` file, see `CachedFile`. An undefined value is expected: the
-              // Next.js file system cache also leaves `rscData` undefined for fallback
-              // shells, and on 16.2+ for postponed PPR routes.
-              rscData:
-                cacheData.rsc === undefined
-                  ? undefined
-                  : Buffer.from(cacheData.rsc),
-              status: meta?.status,
-              headers: meta?.headers,
-              postponed: meta?.postponed,
-              segmentData,
-            },
-          } as CacheHandlerValue;
-        }
-        const pageData =
-          cacheData.type === "page" ? cacheData.json : cacheData.rsc;
-        // Only reachable for an app page on Next.js < 15, where an absent `rsc` leaves us
-        // without any page data to return.
-        if (pageData === undefined) {
-          warn("No page data in the cache entry", key);
-          return null;
-        }
-        return {
-          lastModified: _lastModified,
-          cacheControl: _cacheControl,
-          value: {
-            kind: compareSemver(globalThis.nextVersion, ">=", "15.0.0")
-              ? "PAGES"
-              : "PAGE",
-            html: cacheData.html,
-            pageData,
-            status: meta?.status,
-            headers: meta?.headers,
-          },
-        } as CacheHandlerValue;
-      }
-      if (cacheData?.type === "redirect") {
-        return {
-          lastModified: _lastModified,
-          cacheControl: _cacheControl,
-          value: {
-            kind: "REDIRECT",
-            props: cacheData.props,
-          },
-        } as CacheHandlerValue;
-      }
-      warn("Unknown cache type", cacheData);
-      return null;
+
+      return value;
     } catch (e) {
       // We can usually ignore errors here as they are usually due to cache not being found
       debug("Failed to get body cache", e);
       return null;
     }
+  }
+
+  /**
+   * Converts an incremental cache entry to the value returned to Next.js.
+   *
+   * @param key The cache key, used in the warnings.
+   * @param cacheData The stored entry.
+   * @param lastModified The last modified time returned to Next.js.
+   * @param cacheControl The lifetime of the entry.
+   * @return The value, or `null` when the entry can not be used and must be a miss.
+   */
+  private toCacheHandlerValue(
+    key: string,
+    cacheData: CacheValue<"cache">,
+    lastModified: number,
+    cacheControl: CacheControl | undefined,
+  ): CacheHandlerValue | null {
+    const meta = cacheData.meta;
+    if (cacheData?.type === "route") {
+      return {
+        lastModified,
+        cacheControl,
+        value: {
+          kind: compareSemver(globalThis.nextVersion, ">=", "15.0.0")
+            ? "APP_ROUTE"
+            : "ROUTE",
+          body: Buffer.from(
+            cacheData.body ?? Buffer.alloc(0),
+            isBinaryContentType(String(meta?.headers?.["content-type"]))
+              ? "base64"
+              : "utf8",
+          ),
+          status: meta?.status,
+          headers: meta?.headers,
+        },
+      } as CacheHandlerValue;
+    }
+    if (cacheData?.type === "page" || cacheData?.type === "app") {
+      // Without the html there is no valid value to return, so we report a miss and let
+      // the server render the page. Next.js behaves the same way, its file system cache
+      // reads the `.html` file first and turns a read failure into a miss.
+      //
+      // The check is on `undefined` and not on falsiness because an empty string is a
+      // valid value: a PPR route with an empty static shell has an empty `.html` file.
+      if (cacheData.html === undefined) {
+        warn("No html in the cache entry", key);
+        return null;
+      }
+      if (
+        compareSemver(globalThis.nextVersion, ">=", "15.0.0") &&
+        cacheData?.type === "app"
+      ) {
+        const segmentData = new Map<string, Buffer>();
+        if (cacheData.segmentData) {
+          for (const [segmentPath, segmentContent] of Object.entries(
+            cacheData.segmentData ?? {},
+          )) {
+            segmentData.set(segmentPath, Buffer.from(segmentContent));
+          }
+        }
+        return {
+          lastModified,
+          cacheControl,
+          value: {
+            kind: "APP_PAGE",
+            html: cacheData.html,
+            // `rsc` is absent when the build collected neither a `.rsc` nor a
+            // `.prefetch.rsc` file, see `CachedFile`. An undefined value is expected: the
+            // Next.js file system cache also leaves `rscData` undefined for fallback
+            // shells, and on 16.2+ for postponed PPR routes.
+            rscData:
+              cacheData.rsc === undefined
+                ? undefined
+                : Buffer.from(cacheData.rsc),
+            status: meta?.status,
+            headers: meta?.headers,
+            postponed: meta?.postponed,
+            segmentData,
+          },
+        } as CacheHandlerValue;
+      }
+      const pageData =
+        cacheData.type === "page" ? cacheData.json : cacheData.rsc;
+      // Only reachable for an app page on Next.js < 15, where an absent `rsc` leaves us
+      // without any page data to return.
+      if (pageData === undefined) {
+        warn("No page data in the cache entry", key);
+        return null;
+      }
+      return {
+        lastModified,
+        cacheControl,
+        value: {
+          kind: compareSemver(globalThis.nextVersion, ">=", "15.0.0")
+            ? "PAGES"
+            : "PAGE",
+          html: cacheData.html,
+          pageData,
+          status: meta?.status,
+          headers: meta?.headers,
+        },
+      } as CacheHandlerValue;
+    }
+    if (cacheData?.type === "redirect") {
+      return {
+        lastModified,
+        cacheControl,
+        value: {
+          kind: "REDIRECT",
+          props: cacheData.props,
+        },
+      } as CacheHandlerValue;
+    }
+    if (cacheData?.type === "notFound") {
+      // Next.js serves an entry with a `null` value as a cached not found and
+      // applies its normal staleness checks to it.
+      return {
+        lastModified,
+        cacheControl,
+        value: null,
+      };
+    }
+    warn("Unknown cache type", cacheData);
+    return null;
   }
 
   async set(
@@ -406,10 +458,20 @@ export default class Cache {
     ctx?: IncrementalCacheContext,
   ): Promise<void> {
     try {
+      const cacheControl = this.extractCacheControlForSet(ctx);
       if (data === null || data === undefined) {
-        await globalThis.incrementalCache.delete(key);
+        // Next.js sets a `null` value for a page whose `getStaticProps` returned
+        // `notFound: true`, and keeps it as a cached not found.
+        if (globalThis.openNextConfig.cachePagesNotFound === false) {
+          await globalThis.incrementalCache.delete(key);
+        } else {
+          await globalThis.incrementalCache.set(
+            key,
+            { type: "notFound", ...cacheControl },
+            "cache",
+          );
+        }
       } else {
-        const cacheControl = this.extractCacheControlForSet(ctx);
         switch (data.kind) {
           case "ROUTE":
           case "APP_ROUTE": {

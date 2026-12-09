@@ -371,6 +371,9 @@ export function getNextConfigHeaders(
 /**
  * Applies the first matching rewrite to an internal request.
  *
+ * Use `handleAllRewrites` for the phases where Next.js keeps evaluating
+ * rewrites after a match.
+ *
  * Only successful `has` predicates supply destination parameters. Nonmatching
  * `missing` predicates must not manufacture captures from absent values. See
  * https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/shared/lib/router/utils/prepare-destination.ts#L113-L125
@@ -381,10 +384,6 @@ export function getNextConfigHeaders(
  *
  * With i18n, the locale is removed from a rewrite to a local API route (i.e.
  * `/<basePath>/<locale>/api/...`), as API routes are not localized.
- *
- * TODO: This method currently only checks the first match. It should check all
- * matches for `beforeFiles` and `afterFiles` rewrites. See
- * https://nextjs.org/docs/app/api-reference/config/next-config-js/rewrites
  *
  * Rewrites are matched case-sensitively, like the middleware matcher that runs before them.
  *
@@ -525,22 +524,26 @@ export function handleRewrites<T extends RewriteDefinition>(
 }
 
 /**
- * Applies every matching `beforeFiles` rewrite, in order.
+ * Applies every matching rewrite, in order.
  *
- * Next.js keeps evaluating `beforeFiles` rewrites after a match, each one
+ * Next.js keeps evaluating the rewrites of a phase after a match, each one
  * against the URL produced by the previous match. An external rewrite ends the
- * evaluation. See
- * https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/server/lib/router-utils/resolve-routes.ts#L863-L932
+ * evaluation. `afterFiles` and `fallback` rewrites also stop as soon as the
+ * rewritten path resolves to something that can be served, which the caller
+ * signals with `shouldStop`. See
+ * https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/server/lib/router-utils/resolve-routes.ts#L863-L946
  *
  * @param event The request to rewrite
- * @param rewrites The configured `beforeFiles` rewrites
+ * @param rewrites The configured rewrites for the phase
+ * @param shouldStop Called with the rewritten request after each match, return true to end the phase
  * @returns The rewritten request and the last matched rewrite metadata
  * @throws {TypeError} When a matched destination cannot be compiled
  */
-export function handleBeforeFilesRewrites<T extends RewriteDefinition>(
+export async function handleAllRewrites<T extends RewriteDefinition>(
   event: InternalEvent,
   rewrites: T[],
-): ReturnType<typeof handleRewrites<T>> {
+  shouldStop?: (event: InternalEvent) => Promise<boolean> | boolean,
+): Promise<ReturnType<typeof handleRewrites<T>>> {
   let result: ReturnType<typeof handleRewrites<T>> = {
     internalEvent: event,
     __rewrite: undefined,
@@ -551,6 +554,7 @@ export function handleBeforeFilesRewrites<T extends RewriteDefinition>(
     if (!rewriteResult.__rewrite) continue;
     result = rewriteResult;
     if (result.isExternalRewrite) break;
+    if (shouldStop && (await shouldStop(result.internalEvent))) break;
   }
   return result;
 }
@@ -800,6 +804,10 @@ function isForwardedServerAction(
  * A path is pregenerated when its decoded form is a key of the prerender manifest routes.
  * The rewrite only applies when no other static or dynamic route can serve the path.
  *
+ * With i18n, the path may start with a locale (e.g. a localized rewrite destination), the default
+ * locale is assumed otherwise. The `fallback: false` route regexes and the App Router keys have no
+ * locale while the Pages Router keys do.
+ *
  * A Server Action forwarded to an App Router page is not rewritten: Next.js runs it on a path
  * that is not pregenerated (see `isForwardedServerAction`).
  *
@@ -824,9 +832,6 @@ export function handleFallbackFalse(
   const prerenderedFallbackRoutes = Object.entries(dynamicRoutes).filter(
     ([, { fallback }]) => fallback === false,
   );
-  const routeFallback = prerenderedFallbackRoutes.some(([, { routeRegex }]) =>
-    getCompiledRegExp(routeRegex).test(path),
-  );
   const locales = NextConfig.i18n?.locales;
   const routesAlreadyHaveLocale =
     locales?.includes(path.split("/")[1]) ||
@@ -835,15 +840,19 @@ export function handleFallbackFalse(
   let localizedPath = routesAlreadyHaveLocale
     ? path
     : `/${NextConfig.i18n?.defaultLocale}${path}`;
-  // We need to remove the trailing slash if it exists
-  if (
-    // Not if localizedPath is "/" tho, because that would not make it find `isPregenerated` below since it would be try to match an empty string.
-    localizedPath !== "/" &&
-    NextConfig.trailingSlash &&
-    localizedPath.endsWith("/")
-  ) {
+  // Strip a non-root trailing slash before matching prerendered manifest keys
+  // (which never include one), regardless of `trailingSlash` (e.g. for
+  // `skipTrailingSlashRedirect` or rewrite destinations ending with `/`).
+  if (localizedPath !== "/" && localizedPath.endsWith("/")) {
     localizedPath = localizedPath.slice(0, -1);
   }
+  // With i18n, `localizedPath` always starts with a locale
+  const unlocalizedPath = locales
+    ? localizedPath.replace(/^\/[^/]+/, "") || "/"
+    : localizedPath;
+  const routeFallback = prerenderedFallbackRoutes.some(([, { routeRegex }]) =>
+    getCompiledRegExp(routeRegex).test(unlocalizedPath),
+  );
   const matchedStaticRoute = staticRouteMatcher(`${basePath}${localizedPath}`);
   const prerenderedFallbackRoutesName = prerenderedFallbackRoutes.map(
     ([name]) => name,
@@ -866,7 +875,8 @@ export function handleFallbackFalse(
   let isPregenerated = false;
   try {
     // The prerender manifest keys routes by their decoded path while rawPath is percent-encoded.
-    isPregenerated = Object.hasOwn(routes, decodePathParams(localizedPath));
+    const key = routedTo?.type === "app" ? unlocalizedPath : localizedPath;
+    isPregenerated = Object.hasOwn(routes, decodePathParams(key));
   } catch {
     // A malformed escape sequence cannot name a prerendered route.
   }

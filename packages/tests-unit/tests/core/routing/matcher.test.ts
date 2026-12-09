@@ -6,7 +6,7 @@ import {
   fixDataPage,
   getCompiledRegExp,
   getNextConfigHeaders,
-  handleBeforeFilesRewrites,
+  handleAllRewrites,
   handleFallbackFalse,
   handleRedirects,
   handleRewrites,
@@ -1664,7 +1664,7 @@ describe("handleRewrites", () => {
   });
 });
 
-describe("handleBeforeFilesRewrites", () => {
+describe("handleAllRewrites", () => {
   const userRewrite = {
     source: "/@:org/:space/:path*",
     destination: "/orgs/:org/s/:space/:path*",
@@ -1677,10 +1677,10 @@ describe("handleBeforeFilesRewrites", () => {
     has: [{ type: "header", key: "next-url" } satisfies RouteHas],
   };
 
-  it("should not rewrite with empty rewrites", () => {
+  it("should not rewrite with empty rewrites", async () => {
     const event = createEvent({ url: "https://on/foo?hello=world" });
 
-    const result = handleBeforeFilesRewrites(event, []);
+    const result = await handleAllRewrites(event, []);
 
     expect(result).toEqual({
       internalEvent: event,
@@ -1689,13 +1689,13 @@ describe("handleBeforeFilesRewrites", () => {
   });
 
   // See https://github.com/opennextjs/opennextjs-aws/issues/1215
-  it("should apply a later rewrite to the result of an earlier one", () => {
+  it("should apply a later rewrite to the result of an earlier one", async () => {
     const event = createEvent({
       url: "https://on/@acme/demo/delete",
       headers: { "next-url": "/orgs/acme" },
     });
 
-    const result = handleBeforeFilesRewrites(event, [
+    const result = await handleAllRewrites(event, [
       userRewrite,
       interceptionRewrite,
     ]);
@@ -1705,10 +1705,10 @@ describe("handleBeforeFilesRewrites", () => {
     expect(result.isExternalRewrite).toBe(false);
   });
 
-  it("should keep the earlier rewrite when a later one does not match", () => {
+  it("should keep the earlier rewrite when a later one does not match", async () => {
     const event = createEvent({ url: "https://on/@acme/demo/delete" });
 
-    const result = handleBeforeFilesRewrites(event, [
+    const result = await handleAllRewrites(event, [
       userRewrite,
       interceptionRewrite,
     ]);
@@ -1721,7 +1721,7 @@ describe("handleBeforeFilesRewrites", () => {
   // against that updated query. See:
   // https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/shared/lib/router/utils/prepare-destination.ts#L286-L302
   // https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/server/lib/router-utils/resolve-routes.ts#L863-L932
-  it("should expose unused source parameters to later rewrites", () => {
+  it("should expose unused source parameters to later rewrites", async () => {
     const event = createEvent({ url: "https://on/from/42" });
     const firstRewrite = {
       source: "/from/:id",
@@ -1737,7 +1737,7 @@ describe("handleBeforeFilesRewrites", () => {
       ],
     };
 
-    const result = handleBeforeFilesRewrites(event, [
+    const result = await handleAllRewrites(event, [
       firstRewrite,
       secondRewrite,
     ]);
@@ -1747,7 +1747,34 @@ describe("handleBeforeFilesRewrites", () => {
     expect(result.__rewrite).toBe(secondRewrite);
   });
 
-  it("should stop at an external rewrite", () => {
+  it("should stop when the caller asks to after a match", async () => {
+    const event = createEvent({ url: "https://on/from/42" });
+    const firstRewrite = {
+      source: "/from/:id",
+      destination: "/middle",
+      regex: "^/from/([^/]+?)(?:/)?$",
+    };
+    const secondRewrite = {
+      source: "/middle",
+      destination: "/target",
+      regex: "^/middle(?:/)?$",
+    };
+    const shouldStop = vi.fn((rewritten: InternalEvent) => {
+      return rewritten.rawPath === "/middle";
+    });
+
+    const result = await handleAllRewrites(
+      event,
+      [firstRewrite, secondRewrite],
+      shouldStop,
+    );
+
+    expect(shouldStop).toHaveBeenCalledTimes(1);
+    expect(result.internalEvent.rawPath).toBe("/middle");
+    expect(result.__rewrite).toBe(firstRewrite);
+  });
+
+  it("should stop at an external rewrite", async () => {
     const event = createEvent({ url: "https://on/external/page" });
     const externalRewrite = {
       source: "/external/:path*",
@@ -1760,7 +1787,7 @@ describe("handleBeforeFilesRewrites", () => {
       regex: "^/proxied(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?(?:/)?$",
     };
 
-    const result = handleBeforeFilesRewrites(event, [
+    const result = await handleAllRewrites(event, [
       externalRewrite,
       afterExternalRewrite,
     ]);
@@ -2136,6 +2163,18 @@ describe("handleFallbackFalse", () => {
     const response = handleFallbackFalse(event, prerenderManifest);
 
     expect(response.event.rawPath).toBe("/learn/Finance%20101/bitcoin/");
+    expect(response.isISR).toBe(true);
+  });
+
+  it("should serve a prerendered route with a trailing slash even when trailingSlash is false", () => {
+    NextConfig.trailingSlash = false;
+    const event = createEvent({
+      url: "https://on/learn/Finance%20101/bitcoin/",
+    });
+
+    const response = handleFallbackFalse(event, prerenderManifest);
+
+    expect(response.event).toBe(event);
     expect(response.isISR).toBe(true);
   });
 
