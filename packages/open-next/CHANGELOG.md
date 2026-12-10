@@ -1,5 +1,59 @@
 # open-next
 
+## 4.2.2
+
+### Patch Changes
+
+- [#1375](https://github.com/opennextjs/opennextjs-aws/pull/1375) [`d8ba25c`](https://github.com/opennextjs/opennextjs-aws/commit/d8ba25c61e918e9825a0942cdceef115c1285bfa) Thanks [@dhananjay6561](https://github.com/dhananjay6561)! - fix: read the request cookies correctly with the `aws-apigw-v1`, `aws-apigw-v2` and `aws-cloudfront` converters
+
+  With these converters, the cookie `has`/`missing` conditions and the `NEXT_LOCALE` cookie now work as they do with `next start`. With `aws-apigw-v1` and `aws-cloudfront`, a request sending its cookies in several `Cookie` headers no longer loses some of them.
+
+- [#1356](https://github.com/opennextjs/opennextjs-aws/pull/1356) [`6e32abd`](https://github.com/opennextjs/opennextjs-aws/commit/6e32abd6960f0b709542589f8d7701f8406827af) Thanks [@afgoulart](https://github.com/afgoulart)! - fix: match `redirects` and `headers` case-insensitively
+
+  As with Next.js, the `headers()` and `redirects()` of `next.config` now match paths case-insensitively (e.g. `/About` matches `/about`), unless `experimental.caseSensitiveRoutes` is enabled.
+
+- [#1359](https://github.com/opennextjs/opennextjs-aws/pull/1359) [`86dd247`](https://github.com/opennextjs/opennextjs-aws/commit/86dd247e23942ece31f118622e896b4f2736178a) Thanks [@sustinbebustin](https://github.com/sustinbebustin)! - fix(express-dev): include the port in `__NEXT_PRIVATE_ORIGIN`
+
+  The origin was built from `req.hostname`, which does not include the port. Requests sent by Next to its own origin (i.e. a forwarded Server Action) failed locally with `ECONNREFUSED`. The origin now uses the port the server listens on.
+
+- [#1359](https://github.com/opennextjs/opennextjs-aws/pull/1359) [`86dd247`](https://github.com/opennextjs/opennextjs-aws/commit/86dd247e23942ece31f118622e896b4f2736178a) Thanks [@sustinbebustin](https://github.com/sustinbebustin)! - fix: serve the 404 page for the paths that a `fallback: false` route does not prerender with a `basePath`
+
+  With a `basePath`, the paths that a `fallback: false` route (or a `dynamicParams = false` page) does not prerender were rendered instead of being sent to the 404 page.
+
+- [#1359](https://github.com/opennextjs/opennextjs-aws/pull/1359) [`86dd247`](https://github.com/opennextjs/opennextjs-aws/commit/86dd247e23942ece31f118622e896b4f2736178a) Thanks [@sustinbebustin](https://github.com/sustinbebustin)! - fix: run Server Actions forwarded to a dynamic route
+
+  A Server Action posted to a page that does not bundle it is forwarded by Next to a page that does, using the route pattern as the path (i.e. `/items/[id]/edit`). That request never reached the action: Lambda function URLs answer `400` to a path containing literal brackets and, since 4.1.15, the routing layer sends a path containing a dynamic segment placeholder to the 404 page. The client received "An unexpected response was received from the server" or "Failed to find Server Action".
+
+  The dynamic segments of the forwarded path are now replaced by `_forwarded-action` (i.e. `/items/_forwarded-action/edit`). This also works for:
+
+  - catch-all routes shadowed by a dynamic sibling (i.e. `/docs/[...slug]` next to `/docs/[id]`),
+  - routes with `dynamicParams = false`,
+  - apps with `trailingSlash: true`.
+
+  A request is forwarded only once, as in Next.js 16.3+. The build warns about the pages that a forwarded Server Action can not reach.
+
+  Middleware sees `_forwarded-action` in the dynamic segments of the forwarded request, where Next.js passes the route pattern (i.e. `[id]`).
+
+- [#1378](https://github.com/opennextjs/opennextjs-aws/pull/1378) [`af4c4d8`](https://github.com/opennextjs/opennextjs-aws/commit/af4c4d881d86322f23cd97c40f02db3a6b85c9d9) Thanks [@shosei1121](https://github.com/shosei1121)! - fix: install the function dependencies (e.g. `sharp`) when building on Windows, and improve the error when the install fails
+
+- [#1384](https://github.com/opennextjs/opennextjs-aws/pull/1384) [`ce0cb8a`](https://github.com/opennextjs/opennextjs-aws/commit/ce0cb8a31a2e57a257ae4997092caa7ce6fa1bd6) Thanks [@vicb](https://github.com/vicb)! - fix: support Next.js 16.5 in the image optimization function
+
+  The `@next/safe-image-optimization` package is no longer bundled, which fixes the build. The function still uses `sharp`; `experimental.imgOptSafeMode` is not supported.
+  The calls to `fetchInternalImage` and `imageOptimizer` are updated for their new Next.js 16.5 signatures.
+
+- [#1385](https://github.com/opennextjs/opennextjs-aws/pull/1385) [`db318d9`](https://github.com/opennextjs/opennextjs-aws/commit/db318d9bc3628823015347771d732bf41742e870) Thanks [@vicb](https://github.com/vicb)! - fix: keep the `fetch` and `unstable_cache` entries during an ISR revalidation with Next.js 16.5
+
+  Next.js 16.5 moved the on-demand revalidation check from the `fetch` and `unstable_cache` call sites to `IncrementalCache#get`, which the `patch-*-for-isr` patches did not cover. Every ISR revalidation regenerated those entries.
+
+- [#1380](https://github.com/opennextjs/opennextjs-aws/pull/1380) [`1a6e050`](https://github.com/opennextjs/opennextjs-aws/commit/1a6e0506ba537ded2cd6a2b02c3b0eb4ec8b7b32) Thanks [@vicb](https://github.com/vicb)! - fix: keep the `use cache` and `unstable_cache` entries during an ISR revalidation
+
+  The background revalidation of an ISR page regenerated every `use cache` entry of the page, not only the expired ones:
+
+  - with Next.js 16.2 and later,
+  - with webpack, when `use cache` is bundled in the page instead of a shared chunk.
+
+  It also regenerated every `unstable_cache` entry with webpack, when `unstable_cache` is bundled in the page instead of a shared chunk.
+
 ## 4.2.1
 
 ### Patch Changes

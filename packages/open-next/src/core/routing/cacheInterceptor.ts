@@ -27,6 +27,7 @@ import {
 import {
   CACHE_CONTROL_HEADER,
   CACHE_TAGS_HEADER,
+  NEXT_POSTPONED_HEADER,
   NO_STORE_CACHE_CONTROL,
   OPEN_NEXT_CACHE_HEADER,
   PRERENDER_REVALIDATE_HEADER,
@@ -44,6 +45,7 @@ import { debug } from "../../adapters/logger";
 import { localizePathname } from "./i18n";
 import { generateMessageGroupId } from "./queue";
 import { dynamicRouteMatcher } from "./routeMatcher";
+import { removeBasePath } from "./util";
 
 const CACHE_ONE_YEAR = 60 * 60 * 24 * 365;
 const CACHE_ONE_MONTH = 60 * 60 * 24 * 30;
@@ -128,7 +130,6 @@ const VARY_HEADER =
   "RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch, Next-Url";
 const NEXT_SEGMENT_PREFETCH_HEADER = "next-router-segment-prefetch";
 const NEXT_PRERENDER_HEADER = "x-nextjs-prerender";
-const NEXT_POSTPONED_HEADER = "x-nextjs-postponed";
 
 /**
  * Internal header that can be stored in a cache entry but must not be sent to the client.
@@ -390,13 +391,13 @@ async function generateResult(
  * Computes the status code to return for a cache hit.
  *
  * Sometimes other status codes can be cached, like 404. For these cases, we should return the correct status code.
- * The rewrite status code can be set in handleMiddleware in routingHandler with
- * `NextResponse.rewrite(url, { status: xxx })`.
+ * The rewrite status code is set by the middleware in handleMiddleware with
+ * `NextResponse.rewrite(url, { status: xxx })` or `NextResponse.next({ status: xxx })`.
  *
  * A meaningful cached status code (i.e. anything but the implicit 200) wins over the rewrite
- * status code, otherwise a rewrite would turn a cached error page into a successful response.
+ * status code, otherwise a middleware status would turn a cached error page into a successful response.
  *
- * @param rewriteStatusCode The status code from the middleware rewrite, if any.
+ * @param rewriteStatusCode The status code set by the middleware on a rewrite or `next()`, if any.
  * @param cachedStatusCode The status code stored in the cache entry meta, if any.
  * @returns The status code to return.
  */
@@ -516,14 +517,7 @@ export async function cacheInterceptor(
     debug("Preview mode detected, passing through to handler");
     return event;
   }
-  const basePath = NextConfig.basePath;
-  const pathWithoutBasePath = !basePath
-    ? event.rawPath
-    : event.rawPath === basePath
-      ? "/"
-      : event.rawPath.startsWith(`${basePath}/`)
-        ? event.rawPath.slice(basePath.length)
-        : event.rawPath;
+  const pathWithoutBasePath = removeBasePath(event.rawPath);
   // Locale detection must inspect the first segment after basePath.
   let localizedPath = localizePathname(event, pathWithoutBasePath);
   // We also need to remove trailing slash

@@ -1,9 +1,12 @@
-import { NextConfig } from "@opennextjs/aws/adapters/config/index.js";
+import {
+  NextConfig,
+  RoutesManifest,
+} from "@opennextjs/aws/adapters/config/index.js";
 import {
   fixDataPage,
   getCompiledRegExp,
   getNextConfigHeaders,
-  handleBeforeFilesRewrites,
+  handleAllRewrites,
   handleFallbackFalse,
   handleRedirects,
   handleRewrites,
@@ -22,6 +25,8 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
     "/api/app/route": "/api/app",
     "/app/page": "/app",
     "/catchAll/[...slug]/page": "/catchAll/[...slug]",
+    "/optional/[[...slug]]/page": "/optional/[[...slug]]",
+    "/page/[...all]/page": "/page/[...all]",
   },
   RoutesManifest: {
     version: 3,
@@ -42,12 +47,36 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
           namedRegex: "^/catchAll/(?<nxtPslug>.+?)(?:/)?$",
         },
         {
+          page: "/optional/[[...slug]]",
+          regex: "^/optional(?:/(.+?))?(?:/)?$",
+          routeKeys: {
+            nxtPslug: "nxtPslug",
+          },
+          namedRegex: "^/optional(?:/(?<nxtPslug>.+?))?(?:/)?$",
+        },
+        {
           page: "/page/catchAll/[...slug]",
           regex: "^/page/catchAll/(.+?)(?:/)?$",
           routeKeys: {
             nxtPslug: "nxtPslug",
           },
           namedRegex: "^/page/catchAll/(?<nxtPslug>.+?)(?:/)?$",
+        },
+        {
+          page: "/page/[slug]",
+          regex: "^/page/([^/]+?)(?:/)?$",
+          routeKeys: {
+            nxtPslug: "nxtPslug",
+          },
+          namedRegex: "^/page/(?<nxtPslug>[^/]+?)(?:/)?$",
+        },
+        {
+          page: "/page/[...all]",
+          regex: "^/page/(.+?)(?:/)?$",
+          routeKeys: {
+            nxtPall: "nxtPall",
+          },
+          namedRegex: "^/page/(?<nxtPall>.+?)(?:/)?$",
         },
       ],
       static: [
@@ -884,6 +913,70 @@ describe("handleRedirects", () => {
   });
 });
 
+describe("case-insensitive route matching", () => {
+  afterEach(() => {
+    RoutesManifest.caseSensitive = false;
+  });
+
+  const redirects = [
+    {
+      source: "/mypartner",
+      destination: "/learn/partners/mypartner",
+      regex: "^/mypartner(?:/)?$",
+      statusCode: 308,
+    },
+  ];
+
+  it("should match redirects regardless of casing by default", () => {
+    const event = createEvent({ url: "https://on/MyPartner" });
+
+    const result = handleRedirects(event, redirects);
+
+    expect(result.statusCode).toEqual(308);
+    expect(result.headers.Location).toEqual(
+      "https://on/learn/partners/mypartner",
+    );
+  });
+
+  it("should not match redirects with different casing when case sensitive", () => {
+    RoutesManifest.caseSensitive = true;
+    const event = createEvent({ url: "https://on/MyPartner" });
+
+    const result = handleRedirects(event, redirects);
+
+    expect(result).toBeUndefined();
+  });
+
+  // Rewrites run after the middleware, which is matched case-sensitively.
+  it("should match rewrites case-sensitively", () => {
+    const event = createEvent({ url: "https://on/MyPartner" });
+
+    const result = handleRewrites(event, [
+      {
+        source: "/mypartner",
+        destination: "/learn/partners/mypartner",
+        regex: "^/mypartner(?:/)?$",
+      },
+    ]);
+
+    expect(result.internalEvent.rawPath).toEqual("/MyPartner");
+  });
+
+  it("should match config headers regardless of casing by default", () => {
+    const event = createEvent({ url: "https://on/MyPartner" });
+
+    const result = getNextConfigHeaders(event, [
+      {
+        source: "/mypartner",
+        regex: "^/mypartner(?:/)?$",
+        headers: [{ key: "foo", value: "bar" }],
+      },
+    ]);
+
+    expect(result).toEqual({ foo: "bar" });
+  });
+});
+
 describe("handleRewrites", () => {
   it("should not rewrite with empty rewrites", () => {
     const event = createEvent({
@@ -1571,7 +1664,7 @@ describe("handleRewrites", () => {
   });
 });
 
-describe("handleBeforeFilesRewrites", () => {
+describe("handleAllRewrites", () => {
   const userRewrite = {
     source: "/@:org/:space/:path*",
     destination: "/orgs/:org/s/:space/:path*",
@@ -1584,10 +1677,10 @@ describe("handleBeforeFilesRewrites", () => {
     has: [{ type: "header", key: "next-url" } satisfies RouteHas],
   };
 
-  it("should not rewrite with empty rewrites", () => {
+  it("should not rewrite with empty rewrites", async () => {
     const event = createEvent({ url: "https://on/foo?hello=world" });
 
-    const result = handleBeforeFilesRewrites(event, []);
+    const result = await handleAllRewrites(event, []);
 
     expect(result).toEqual({
       internalEvent: event,
@@ -1596,13 +1689,13 @@ describe("handleBeforeFilesRewrites", () => {
   });
 
   // See https://github.com/opennextjs/opennextjs-aws/issues/1215
-  it("should apply a later rewrite to the result of an earlier one", () => {
+  it("should apply a later rewrite to the result of an earlier one", async () => {
     const event = createEvent({
       url: "https://on/@acme/demo/delete",
       headers: { "next-url": "/orgs/acme" },
     });
 
-    const result = handleBeforeFilesRewrites(event, [
+    const result = await handleAllRewrites(event, [
       userRewrite,
       interceptionRewrite,
     ]);
@@ -1612,10 +1705,10 @@ describe("handleBeforeFilesRewrites", () => {
     expect(result.isExternalRewrite).toBe(false);
   });
 
-  it("should keep the earlier rewrite when a later one does not match", () => {
+  it("should keep the earlier rewrite when a later one does not match", async () => {
     const event = createEvent({ url: "https://on/@acme/demo/delete" });
 
-    const result = handleBeforeFilesRewrites(event, [
+    const result = await handleAllRewrites(event, [
       userRewrite,
       interceptionRewrite,
     ]);
@@ -1628,7 +1721,7 @@ describe("handleBeforeFilesRewrites", () => {
   // against that updated query. See:
   // https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/shared/lib/router/utils/prepare-destination.ts#L286-L302
   // https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/server/lib/router-utils/resolve-routes.ts#L863-L932
-  it("should expose unused source parameters to later rewrites", () => {
+  it("should expose unused source parameters to later rewrites", async () => {
     const event = createEvent({ url: "https://on/from/42" });
     const firstRewrite = {
       source: "/from/:id",
@@ -1644,7 +1737,7 @@ describe("handleBeforeFilesRewrites", () => {
       ],
     };
 
-    const result = handleBeforeFilesRewrites(event, [
+    const result = await handleAllRewrites(event, [
       firstRewrite,
       secondRewrite,
     ]);
@@ -1654,7 +1747,34 @@ describe("handleBeforeFilesRewrites", () => {
     expect(result.__rewrite).toBe(secondRewrite);
   });
 
-  it("should stop at an external rewrite", () => {
+  it("should stop when the caller asks to after a match", async () => {
+    const event = createEvent({ url: "https://on/from/42" });
+    const firstRewrite = {
+      source: "/from/:id",
+      destination: "/middle",
+      regex: "^/from/([^/]+?)(?:/)?$",
+    };
+    const secondRewrite = {
+      source: "/middle",
+      destination: "/target",
+      regex: "^/middle(?:/)?$",
+    };
+    const shouldStop = vi.fn((rewritten: InternalEvent) => {
+      return rewritten.rawPath === "/middle";
+    });
+
+    const result = await handleAllRewrites(
+      event,
+      [firstRewrite, secondRewrite],
+      shouldStop,
+    );
+
+    expect(shouldStop).toHaveBeenCalledTimes(1);
+    expect(result.internalEvent.rawPath).toBe("/middle");
+    expect(result.__rewrite).toBe(firstRewrite);
+  });
+
+  it("should stop at an external rewrite", async () => {
     const event = createEvent({ url: "https://on/external/page" });
     const externalRewrite = {
       source: "/external/:path*",
@@ -1667,7 +1787,7 @@ describe("handleBeforeFilesRewrites", () => {
       regex: "^/proxied(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?(?:/)?$",
     };
 
-    const result = handleBeforeFilesRewrites(event, [
+    const result = await handleAllRewrites(event, [
       externalRewrite,
       afterExternalRewrite,
     ]);
@@ -1902,6 +2022,138 @@ describe("handleFallbackFalse", () => {
     expect(response.isISR).toBe(false);
   });
 
+  describe("forwarded Server Actions", () => {
+    // `/catchAll/[...slug]` and `/page/[...all]` are App Router pages, `/page/[slug]` a Pages
+    // Router page that takes precedence over `/page/[...all]`
+    const fallbackFalseManifest = {
+      routes: {},
+      dynamicRoutes: {
+        "/catchAll/[...slug]": {
+          routeRegex: "^/catchAll/(.+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/catchAll/(.+?)\\.rsc$",
+        },
+        "/optional/[[...slug]]": {
+          routeRegex: "^/optional(?:/(.+?))?(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/optional(?:/(.+?))?\\.rsc$",
+        },
+        "/page/[slug]": {
+          routeRegex: "^/page/([^/]+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/_next/data/BUILD_ID/page/([^/]+?)\\.json$",
+        },
+        "/page/[...all]": {
+          routeRegex: "^/page/(.+?)(?:/)?$",
+          fallback: false,
+          dataRouteRegex: "^/page/(.+?)\\.rsc$",
+        },
+      },
+      preview: { previewModeId: "id" },
+    } satisfies PrerenderManifest;
+    const forwardedAction = {
+      "next-action": "abc",
+      "x-action-forwarded": "1",
+    };
+
+    it.each([
+      ["a path", "https://on/catchAll/_forwarded-action"],
+      [
+        "a catch-all path",
+        "https://on/catchAll/_forwarded-action/_forwarded-action",
+      ],
+      ["an optional catch-all path", "https://on/optional/_forwarded-action"],
+    ])("should not 404 a Server Action forwarded to %s", (_, url) => {
+      const event = createEvent({
+        url,
+        method: "POST",
+        headers: forwardedAction,
+      });
+
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+      expect(response.event).toBe(event);
+      expect(response.isISR).toBe(false);
+    });
+
+    it("should not 404 a forwarded Server Action with trailingSlash", () => {
+      NextConfig.trailingSlash = true;
+      const event = createEvent({
+        url: "https://on/catchAll/_forwarded-action/",
+        method: "POST",
+        headers: forwardedAction,
+      });
+
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+      expect(response.event).toBe(event);
+      expect(response.isISR).toBe(false);
+    });
+
+    it.each([
+      [
+        "a Server Action without x-action-forwarded",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "next-action": "abc" },
+      ],
+      [
+        "a Server Action with an empty x-action-forwarded header",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "next-action": "abc", "x-action-forwarded": "" },
+      ],
+      [
+        "a Server Action with a param value",
+        "/catchAll/missing",
+        "POST",
+        forwardedAction,
+      ],
+      [
+        "a Server Action with a param value after the placeholder",
+        "/catchAll/_forwarded-action/missing",
+        "POST",
+        forwardedAction,
+      ],
+      [
+        "a Server Action to an empty optional catch-all",
+        "/optional",
+        "POST",
+        forwardedAction,
+      ],
+      [
+        "a form",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "content-type": "application/x-www-form-urlencoded" },
+      ],
+      [
+        "a multipart form",
+        "/catchAll/_forwarded-action",
+        "POST",
+        { "content-type": "multipart/form-data; boundary=----x" },
+      ],
+      [
+        "a GET with a Server Action id",
+        "/catchAll/_forwarded-action",
+        "GET",
+        forwardedAction,
+      ],
+      [
+        "a Server Action to a Pages Router page before an App Router catch-all",
+        "/page/_forwarded-action",
+        "POST",
+        forwardedAction,
+      ],
+    ])("should 404 %s", (_, path, method, headers) => {
+      const event = createEvent({ url: `https://on${path}`, method, headers });
+
+      const response = handleFallbackFalse(event, fallbackFalseManifest);
+
+      expect(response.event.rawPath).toBe("/404");
+    });
+  });
+
   it("should serve an encoded prerendered route with a trailing slash", () => {
     NextConfig.trailingSlash = true;
     const event = createEvent({
@@ -1911,6 +2163,18 @@ describe("handleFallbackFalse", () => {
     const response = handleFallbackFalse(event, prerenderManifest);
 
     expect(response.event.rawPath).toBe("/learn/Finance%20101/bitcoin/");
+    expect(response.isISR).toBe(true);
+  });
+
+  it("should serve a prerendered route with a trailing slash even when trailingSlash is false", () => {
+    NextConfig.trailingSlash = false;
+    const event = createEvent({
+      url: "https://on/learn/Finance%20101/bitcoin/",
+    });
+
+    const response = handleFallbackFalse(event, prerenderManifest);
+
+    expect(response.event).toBe(event);
     expect(response.isISR).toBe(true);
   });
 

@@ -155,7 +155,7 @@ export function createRevalidate(
     }
 
     // Render the page in a context isolated from the API route request
-    // so that per-request state (i.e. `lastModified`, request cache) does not leak.
+    // so that per-request state (i.e. `lastModified`, `isStale`, request cache) does not leak.
     // The promise runner and `waitUntil` are shared to keep background work alive.
     const store = globalThis.__openNextAls.getStore();
     const renderInProcess = () => revalidateInProcess(args);
@@ -165,7 +165,7 @@ export function createRevalidate(
           {
             ...store,
             lastModified: undefined,
-            entryLastModified: undefined,
+            isStale: undefined,
             writtenTags: new Set<string>(),
             requestCache: new RequestCache(),
           },

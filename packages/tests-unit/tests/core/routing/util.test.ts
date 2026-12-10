@@ -1,4 +1,5 @@
 /* eslint-disable sonarjs/no-duplicate-string */
+import crypto from "node:crypto";
 import * as config from "@opennextjs/aws/adapters/config/index.js";
 import { NextConfig } from "@opennextjs/aws/adapters/config/index.js";
 import {
@@ -17,6 +18,7 @@ import {
   getUrlParts,
   invalidateCDNOnRequest,
   isExternal,
+  isISRRevalidationRequest,
   normalizeLocationHeader,
   revalidateIfRequired,
   unescapeRegex,
@@ -29,6 +31,11 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
     basePath: "",
   },
   HtmlPages: [],
+  PrerenderManifest: {
+    preview: {
+      previewModeId: "preview-id",
+    },
+  },
 }));
 
 declare global {
@@ -104,6 +111,40 @@ describe("isExternal", () => {
     expect(isExternal("https://localhost:3001/path", "localhost:3000")).toBe(
       true,
     );
+  });
+});
+
+describe("isISRRevalidationRequest", () => {
+  it("is true with x-isr and the preview mode id", () => {
+    expect(
+      isISRRevalidationRequest({
+        "x-isr": "1",
+        "x-prerender-revalidate": "preview-id",
+      }),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["no header", {}],
+    ["x-isr alone", { "x-isr": "1" }],
+    [
+      "a wrong preview mode id",
+      { "x-isr": "1", "x-prerender-revalidate": "wrong" },
+    ],
+    ["the preview mode id alone", { "x-prerender-revalidate": "preview-id" }],
+  ])("is false with %s", (_, headers: Record<string, string>) => {
+    expect(isISRRevalidationRequest(headers)).toBe(false);
+  });
+
+  it("is false when the preview mode id is unknown", () => {
+    const preview = config.PrerenderManifest!.preview;
+    // @ts-expect-error - a build without a preview mode id
+    config.PrerenderManifest!.preview = undefined;
+    try {
+      expect(isISRRevalidationRequest({ "x-isr": "1" })).toBe(false);
+    } finally {
+      config.PrerenderManifest!.preview = preview;
+    }
   });
 });
 
@@ -831,29 +872,80 @@ describe("revalidateIfRequired", () => {
     });
   });
 
-  it("should send the time of an entry stale by tag and dedupe on the sentinel", async () => {
+  it("should dedupe on the path, the time of the entry and the etag", async () => {
+    sendMock.mockClear();
+    globalThis.__openNextAls.getStore.mockReturnValue({
+      lastModified: 1000,
+      isStale: true,
+    });
+    await revalidateIfRequired("localhost", "/path", { etag: "etag" });
+
+    const [[message]] = sendMock.mock.calls;
+    expect(message.MessageBody.lastModified).toBe(1000);
+    expect(message.MessageDeduplicationId).toBe(
+      crypto.createHash("md5").update("/path-1000-etag").digest("hex"),
+    );
+  });
+
+  it("should send to queue when Next.js served a stale entry", async () => {
+    // Next.js does not set x-nextjs-cache on a response with a postponed part
     const headers: Record<string, string> = {
-      "x-nextjs-cache": "STALE",
-      etag: "etag",
+      "x-nextjs-postponed": "1",
     };
     sendMock.mockClear();
     globalThis.__openNextAls.getStore.mockReturnValue({
-      lastModified: 1,
-      entryLastModified: 1000,
+      lastModified: 1000,
+      isStale: true,
     });
     await revalidateIfRequired("localhost", "/path", headers);
 
-    globalThis.__openNextAls.getStore.mockReturnValue({
-      lastModified: 1,
-      entryLastModified: 2000,
+    expect(sendMock).toHaveBeenCalledWith({
+      MessageBody: {
+        host: "localhost",
+        url: "/path",
+        eTag: expect.any(String),
+        lastModified: 1000,
+      },
+      MessageDeduplicationId: expect.any(String),
+      MessageGroupId: expect.any(String),
     });
-    await revalidateIfRequired("localhost", "/path", headers);
-
-    const [first, second] = sendMock.mock.calls.map(([msg]) => msg);
-    expect(first.MessageBody.lastModified).toBe(1000);
-    expect(second.MessageBody.lastModified).toBe(2000);
-    expect(first.MessageDeduplicationId).toBe(second.MessageDeduplicationId);
   });
+
+  it.each([
+    { name: "a fresh entry", store: { lastModified: 1000, isStale: false } },
+    // i.e. an expired entry, rendered again by Next.js
+    { name: "no entry", store: { lastModified: 1000 } },
+  ])(
+    "should not send to queue when Next.js served $name",
+    async ({ store }) => {
+      const headers: Record<string, string> = {
+        "x-nextjs-postponed": "1",
+      };
+      sendMock.mockClear();
+      globalThis.__openNextAls.getStore.mockReturnValue(store);
+      await revalidateIfRequired("localhost", "/path", headers);
+
+      expect(sendMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { name: "x-nextjs-cache: STALE", headers: { "x-nextjs-cache": "STALE" } },
+    // Next.js served a stale entry without reporting it in x-nextjs-cache
+    { name: "a postponed response", headers: { "x-nextjs-postponed": "1" } },
+  ])(
+    "should not send to queue while handling a revalidation with $name",
+    async ({ headers }) => {
+      sendMock.mockClear();
+      globalThis.__openNextAls.getStore.mockReturnValue({
+        isISRRevalidation: true,
+        isStale: true,
+      });
+      await revalidateIfRequired("localhost", "/path", headers);
+
+      expect(sendMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("should not throw when send fails", async () => {
     const headers: Record<string, string> = {
@@ -977,6 +1069,7 @@ describe("invalidateCDNOnRequest", () => {
           rawPath: "/path",
           headers: {
             "x-isr": "1",
+            "x-prerender-revalidate": "preview-id",
           },
         },
         initialURL: "http://localhost/path",

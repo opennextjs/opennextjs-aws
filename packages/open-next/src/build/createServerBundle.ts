@@ -202,11 +202,13 @@ async function generateBundle(
     patches.patchFetchCacheSetMissingWaitUntil,
     patches.patchFetchCacheForISR,
     patches.patchUnstableCacheForISR,
+    patches.patchIncrementalCacheForISR,
     patches.patchNextServer,
     patches.getEnvVarsPatch(options),
     patches.patchBackgroundRevalidation,
     patches.patchUseCacheForISR,
     patches.patchNodeEnvironment,
+    patches.patchForwardedActionPath,
     ...additionalCodePatches,
   ]);
 

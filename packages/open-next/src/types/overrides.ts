@@ -113,6 +113,15 @@ export type CachedFile =
       type: "route";
       body: string;
       meta?: Meta;
+    }
+  | {
+      /** A page whose `getStaticProps` returned `notFound: true`. */
+      type: "notFound";
+      /**
+       * Never written: Next.js stores no value for these pages, so they have no tags.
+       * Declared so that `meta` can be read on any entry.
+       */
+      meta?: Meta;
     };
 
 // type taken from: https://github.com/vercel/next.js/blob/9a1cd356/packages/next/src/server/response-cache/types.ts#L26-L38

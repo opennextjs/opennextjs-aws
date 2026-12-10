@@ -174,6 +174,32 @@ describe("OpenNextNodeResponse destroy", () => {
   });
 });
 
+describe("OpenNextNodeResponse setHeader", () => {
+  // The second value simulates a custom `/404` page with `getStaticProps`, rendered on the
+  // same response for a cached `notFound` entry, setting its own cache status.
+  it.each([
+    ["STALE", "HIT"],
+    ["HIT", "STALE"],
+    ["MISS", "HIT"],
+  ])("keeps the first x-nextjs-cache value (%s, then %s)", (first, second) => {
+    const { res } = setup();
+
+    res.setHeader("x-nextjs-cache", first);
+    res.setHeader("X-Nextjs-Cache", second);
+
+    expect(res.getHeader("x-nextjs-cache")).toBe(first);
+  });
+
+  it("still replaces the other headers", () => {
+    const { res } = setup();
+
+    res.setHeader("cache-control", "s-maxage=1");
+    res.setHeader("cache-control", "s-maxage=2");
+
+    expect(res.getHeader("cache-control")).toBe("s-maxage=2");
+  });
+});
+
 function createResponse(statusCode?: number) {
   return new OpenNextNodeResponse(
     () => {},

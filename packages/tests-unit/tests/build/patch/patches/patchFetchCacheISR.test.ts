@@ -1,6 +1,10 @@
 import { patchCode } from "@opennextjs/aws/build/patch/astCodePatcher.js";
 import {
   fetchRule,
+  incrementalCacheRule,
+  patchIncrementalCacheForISR,
+  patchUnstableCacheForISR,
+  patchUseCacheForISR,
   unstable_cacheRule,
   useCacheRule,
 } from "@opennextjs/aws/build/patch/patches/patchFetchCacheISR.js";
@@ -72,8 +76,23 @@ function shouldForceRevalidate(workStore, workUnitStore) {
 }`;
 const patchUseCacheMinified = `
 function D(e,t){if(e.isOnDemandRevalidate||e.isDraftMode)return!0;if(e.dev&&t){if("request"===t.type)return"no-cache"===t.headers.get("cache-control");if("cache"===t.type)return t.forceRevalidate}return!1}`;
+// Next >= 16.2 production build (webpack and Turbopack), where the dev-only branch is removed
+const patchUseCacheMinifiedNext16 = `
+function ak(a,b){return!!a.isOnDemandRevalidate||!!a.isDraftMode}`;
 
 describe("patchUnstableCacheForISR", () => {
+  test.each([
+    // webpack
+    ".next/server/app/isr/page.js",
+    ".next/server/chunks/425.js",
+    // Turbopack
+    ".next/server/chunks/ssr/[root-of-the-server]__1apc6gnybv-73._.js",
+    // Next.js runtime
+    "node_modules/next/dist/server/web/spec-extension/unstable-cache.js",
+  ])("applies to %s", (filePath) => {
+    expect(filePath).toMatch(patchUnstableCacheForISR.patches[0].pathFilter);
+  });
+
   test("on unminified code", async () => {
     expect(
       patchCode(unstable_cacheCode, unstable_cacheRule),
@@ -144,7 +163,50 @@ describe("patchFetchCacheISR", () => {
   //TODO: Add test for Next 14.2.24
 });
 
+describe("patchIncrementalCacheForISR", () => {
+  test.each([
+    "node_modules/next/dist/server/lib/incremental-cache/index.js",
+    "node_modules/next/dist/compiled/next-server/app-page-turbo.runtime.prod.js",
+  ])("applies to %s", (filePath) => {
+    expect(filePath).toMatch(patchIncrementalCacheForISR.patches[0].pathFilter);
+  });
+
+  test("on unminified code", () => {
+    expect(
+      patchCode(
+        "const isOnDemandRevalidate = this.isOnDemandRevalidate || (workStore == null ? void 0 : workStore.isOnDemandRevalidate);",
+        incrementalCacheRule,
+      ),
+    ).toMatchInlineSnapshot(
+      `"const isOnDemandRevalidate = (this.isOnDemandRevalidate || (workStore == null ? void 0 : workStore.isOnDemandRevalidate)) && !globalThis.__openNextAls?.getStore()?.isISRRevalidation;"`,
+    );
+  });
+
+  test("on minified code", () => {
+    expect(
+      patchCode(
+        "let r=C.workAsyncStorage.getStore(),n=this.isOnDemandRevalidate||(null==r?void 0:r.isOnDemandRevalidate),a=e5.workUnitAsyncStorage.getStore();",
+        incrementalCacheRule,
+      ),
+    ).toMatchInlineSnapshot(
+      `"let r=C.workAsyncStorage.getStore(),n=(this.isOnDemandRevalidate || (null==r?void 0:r.isOnDemandRevalidate)) && !globalThis.__openNextAls?.getStore()?.isISRRevalidation,a=e5.workUnitAsyncStorage.getStore();"`,
+    );
+  });
+});
+
 describe("patchUseCache", () => {
+  test.each([
+    // webpack
+    ".next/server/app/isr/page.js",
+    ".next/server/chunks/365.js",
+    // Turbopack
+    ".next/server/chunks/ssr/[root-of-the-server]__0awpyw754ym2l._.js",
+    // Next.js runtime
+    "node_modules/next/dist/server/use-cache/use-cache-wrapper.js",
+  ])("applies to %s", (filePath) => {
+    expect(filePath).toMatch(patchUseCacheForISR.patches[0].pathFilter);
+  });
+
   test("on unminified code", async () => {
     expect(
       patchCode(patchUseCacheUnminified, useCacheRule),
@@ -170,5 +232,12 @@ describe("patchUseCache", () => {
     ).toMatchInlineSnapshot(`
 "function D(e,t){if((e.isOnDemandRevalidate && !globalThis.__openNextAls?.getStore()?.isISRRevalidation)||e.isDraftMode)return!0;if(e.dev&&t){if("request"===t.type)return"no-cache"===t.headers.get("cache-control");if("cache"===t.type)return t.forceRevalidate}return!1}"
 `);
+  });
+  test("on minified Next >= 16.2 code", async () => {
+    expect(
+      patchCode(patchUseCacheMinifiedNext16, useCacheRule),
+    ).toMatchInlineSnapshot(
+      `"function ak(a,b){return!!(a.isOnDemandRevalidate && !globalThis.__openNextAls?.getStore()?.isISRRevalidation)||!!a.isDraftMode}"`,
+    );
   });
 });
