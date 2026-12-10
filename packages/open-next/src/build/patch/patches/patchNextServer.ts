@@ -67,6 +67,34 @@ fix:
 `;
 
 /**
+ * Also registers the router server context under the build-time `relativeProjectDir` (`""`).
+ *
+ * `NextNodeServer#handleCatchallRenderRequest` registers the context under
+ * `path.relative(process.cwd(), this.dir)`, while page route modules read it under the build-time
+ * `relativeProjectDir`. Both keys only match when `process.cwd()` is `this.dir`, which
+ * `process.chdir` can not guarantee on every runtime.
+ *
+ * Without the context, Pages Router `notFound` results render a bare `This page could not be found`
+ * body instead of the app's 404 page, and `nxtP` prefixed query params override the route params.
+ *
+ * The context object is aliased rather than registered under `""` because API routes (Next 15.5+)
+ * read it under the `relativeProjectDir` request meta set by `runApi`. Both keys share the same
+ * object, so the properties set after the registration apply to both.
+ */
+export const aliasRouterServerContextRule = `
+rule:
+  pattern: |-
+    if ($COND) {
+      $CONTEXTS[relativeProjectDir] = $CONTEXT;
+    }
+fix: |-
+  if ($COND) {
+    $CONTEXTS[relativeProjectDir] = $CONTEXT;
+  }
+  $CONTEXTS[""] = $CONTEXTS[relativeProjectDir];
+`;
+
+/**
  * Exposes `NextNodeServer#revalidate` to `res.revalidate()` of the Pages Router API routes.
  *
  * Starting with Next 15.4, `res.revalidate()` uses the `revalidate` function of the router server
@@ -198,6 +226,13 @@ export const patchNextServer: CodePatcher = {
       pathFilter,
       contentFilter: /render404: this\.render404\.bind\(this\)/,
       patchCode: createPatchCode(exposeRevalidateRule),
+    },
+    // Register the router server context under the key read by page route modules
+    {
+      versions: ">=15.4.0",
+      pathFilter,
+      contentFilter: /RouterServerContextSymbol/,
+      patchCode: createPatchCode(aliasRouterServerContextRule),
     },
     ...babelPatches,
   ],

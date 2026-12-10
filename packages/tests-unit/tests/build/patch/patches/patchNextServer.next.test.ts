@@ -15,6 +15,7 @@ import {
 } from "@opennextjs/aws/build/patch/astCodePatcher.js";
 import { isVersionInRange } from "@opennextjs/aws/build/patch/codePatcher.js";
 import {
+  aliasRouterServerContextRule,
   exposeRevalidateRule,
   patchNextServer,
 } from "@opennextjs/aws/build/patch/patches/patchNextServer.js";
@@ -55,6 +56,27 @@ describe.each(
     it("should expose a revalidate method", () => {
       expect(code).toMatch(
         /async revalidate\(\{ urlPath, (headers|revalidateHeaders), opts \}\)/,
+      );
+    });
+  });
+
+  describe("aliasRouterServerContextRule", () => {
+    it("should be selected by the patch", () => {
+      const patch = patchNextServer.patches.find(({ contentFilter }) =>
+        contentFilter?.source.includes("RouterServerContextSymbol"),
+      );
+      expect(patch).toBeDefined();
+      expect(isVersionInRange(next.version, patch!.versions!)).toBe(true);
+      expect(filePath).toMatch(patch!.pathFilter);
+      expect(patch!.contentFilter?.test(code)).toBe(true);
+    });
+
+    it("should alias the router server context exactly once", () => {
+      expect(
+        applyRule(aliasRouterServerContextRule, parseCode(code)).matches,
+      ).toHaveLength(1);
+      expect(patchCode(code, aliasRouterServerContextRule)).toMatch(
+        /\}\s*[\w$.]+\[[\w$.]+\]\[""\] = [\w$.]+\[[\w$.]+\]\[relativeProjectDir\];/,
       );
     });
   });
