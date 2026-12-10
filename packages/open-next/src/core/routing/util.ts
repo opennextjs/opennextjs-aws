@@ -381,8 +381,11 @@ export function addOpenNextHeader(headers: OutgoingHttpHeaders) {
  * Marks the response to an ISR revalidation request.
  *
  * The request store only flags a request as an ISR revalidation when it sent the preview mode id,
- * so the header proves to the revalidation queue that Next.js handled the request as an on-demand
- * revalidation.
+ * so the header proves to the revalidation queue that the server accepted the id (i.e. both come
+ * from the same build). Next.js then always handles the request as an on-demand revalidation.
+ *
+ * It does not prove that the regenerated page was stored: cache write errors are logged, not
+ * reported in the response.
  *
  * @param headers The response headers, mutated in place
  */

@@ -40,8 +40,8 @@ const ALLOWED_STATUS_CODES = [200, 307, 308, 404];
  * Next.js normally responds with `x-nextjs-cache: REVALIDATED`, except on pages with a
  * postponed (PPR) part where `x-nextjs-cache` is omitted and `x-nextjs-postponed: 1` is set
  * instead. That alone does not tell a regeneration from a cached hit, so a postponed response is
- * only a success when OpenNext also set `x-opennext-revalidated: 1`, i.e. when the request carried
- * the preview mode id and Next.js handled it as an on-demand revalidation.
+ * only a success when OpenNext also set `x-opennext-revalidated: 1`, i.e. when the server accepted
+ * the preview mode id and Next.js handled the request as an on-demand revalidation.
  *
  * @param statusCode The HTTP status code of the response
  * @param headers The HTTP headers of the response
