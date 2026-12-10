@@ -4,7 +4,6 @@ import type {
   InternalResult,
   MiddlewareResult,
 } from "types/open-next";
-import { ISR_HEADER } from "utils/cacheHeaders";
 import { runWithOpenNextRequestContext } from "utils/promise";
 
 import type { OpenNextHandlerOptions } from "types/overrides";
@@ -18,7 +17,10 @@ import {
   resolveQueue,
   resolveTagCache,
 } from "../core/resolve";
-import { constructNextUrl } from "../core/routing/util";
+import {
+  constructNextUrl,
+  isISRRevalidationRequest,
+} from "../core/routing/util";
 import routingHandler, {
   INTERNAL_EVENT_REQUEST_ID,
   INTERNAL_HEADER_REWRITE_STATUS_CODE,
@@ -65,7 +67,7 @@ const defaultHandler = async (
   // We run everything in the async local storage context so that it is available in the external middleware
   return runWithOpenNextRequestContext(
     {
-      isISRRevalidation: internalEvent.headers[ISR_HEADER] === "1",
+      isISRRevalidation: isISRRevalidationRequest(internalEvent.headers),
       waitUntil: options?.waitUntil,
       requestId,
     },
@@ -83,7 +85,7 @@ const defaultHandler = async (
               ...result.internalEvent,
               headers: {
                 ...result.internalEvent.headers,
-                [INTERNAL_HEADER_INITIAL_URL]: internalEvent.url,
+                [INTERNAL_HEADER_INITIAL_URL]: result.initialURL,
                 [INTERNAL_HEADER_RESOLVED_ROUTES]: JSON.stringify(
                   result.resolvedRoutes,
                 ),

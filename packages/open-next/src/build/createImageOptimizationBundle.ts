@@ -78,10 +78,17 @@ export async function createImageOptimizationBundle(
   //       "next" package. And the "next" package from user's app should
   //       be used. We also set @opentelemetry/api as external because it seems to be
   //       required by Next 15 even though it's not used.
+  //       @next/safe-image-optimization (Next 16.5+) is only used when
+  //       `experimental.imgOptSafeMode` is enabled, which is not supported. It requires
+  //       optional packages that are usually not installed and can not be resolved.
   buildHelper.esbuildSync(
     {
       entryPoints: [path.join(outputPath, "index.mjs")],
-      external: ["sharp", "@opentelemetry/api"],
+      external: [
+        "sharp",
+        "@opentelemetry/api",
+        "@next/safe-image-optimization",
+      ],
       allowOverwrite: true,
       outfile: path.join(outputPath, "index.mjs"),
       banner: {
@@ -111,7 +118,7 @@ export async function createImageOptimizationBundle(
   // Target should be same as used by Lambda, see https://github.com/sst/sst/blob/ca6f763fdfddd099ce2260202d0ce48c72e211ea/packages/sst/src/constructs/NextjsSite.ts#L114
   // For SHARP_IGNORE_GLOBAL_LIBVIPS see: https://github.com/lovell/sharp/blob/main/docs/install.md#aws-lambda
 
-  const sharpVersion = process.env.SHARP_VERSION ?? "0.35.3";
+  const sharpVersion = process.env.SHARP_VERSION ?? "0.35.5";
 
   // In development, we want to use the local machine settings
   const isDev = config.imageOptimization?.loader === "fs-dev";
@@ -124,7 +131,6 @@ export async function createImageOptimizationBundle(
       arch: isDev ? undefined : "arm64",
       // Use the local platform in dev
       os: isDev ? os.platform() : "linux",
-      nodeVersion: "18",
       libc: "glibc",
     },
   );

@@ -128,6 +128,7 @@ export type IncludedWrapper =
   | "aws-lambda-streaming"
   | "aws-apigw-streaming"
   | "aws-lambda-compressed"
+  | "aws-web-function"
   | "node"
   // @deprecated - use "cloudflare-edge" instead.
   | "cloudflare"
@@ -183,7 +184,7 @@ export interface RoutingResult {
 
   // The resolved route after applying rewrites, if used with an external middleware will be defined in x-opennext-resolved-routes header as a json encoded array
   resolvedRoutes: ResolvedRoute[];
-  // The status code applied to a middleware rewrite
+  // The non-200 status code set by the middleware on an internal rewrite or `NextResponse.next()`
   rewriteStatusCode?: number;
 }
 
@@ -299,7 +300,10 @@ export interface InstallOptions {
   packages: string[];
   /** @default undefined */
   arch?: "x64" | "arm64";
-  /** @default undefined */
+  /**
+   * @default undefined
+   * @deprecated npm no longer supports the `--target` flag, so this option is ignored.
+   */
   nodeVersion?: string;
   /** @default undefined */
   libc?: "glibc" | "musl";
@@ -501,6 +505,18 @@ export interface OpenNextConfig {
    * Dangerous options. This break some functionnality but can be useful in some cases.
    */
   dangerous?: DangerousOptions;
+  /**
+   * Cache the Pages Router pages whose `getStaticProps` returns `notFound: true`, as `next start` does.
+   *
+   * Each path that is not found (e.g. `/blog/[slug]` requested with an unknown slug) is stored in
+   * the incremental cache. Set it to `false` to render these paths on every request instead, e.g.
+   * when random paths could fill the cache.
+   *
+   * Return `revalidate` along with `notFound: true` so that a path created later stops being a 404:
+   * without it, the cached 404 is kept until the next deployment.
+   * @default true
+   */
+  cachePagesNotFound?: boolean;
   /**
    * The command to build the Next.js app.
    * @default `npm run build`, `yarn build`, or `pnpm build` based on the lock file found in the app's directory or any of its parent directories.

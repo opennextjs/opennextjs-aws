@@ -1,6 +1,5 @@
 import { Buffer } from "node:buffer";
 
-import cookieParser from "cookie";
 import { parseSetCookieHeader } from "http/util";
 import type {
   InternalEvent,
@@ -8,7 +7,7 @@ import type {
   MiddlewareResult,
 } from "types/open-next";
 import type { Converter } from "types/overrides";
-import { getQueryFromSearchParams } from "./utils.js";
+import { getQueryFromSearchParams, parseCookies } from "./utils.js";
 
 declare global {
   // Makes convertTo returns the request instead of fetching it.
@@ -37,10 +36,7 @@ const converter: Converter<InternalEvent, InternalResult | MiddlewareResult> = {
       ? Buffer.from(await event.arrayBuffer())
       : undefined;
 
-    const cookieHeader = event.headers.get("cookie");
-    const cookies = cookieHeader
-      ? (cookieParser.parse(cookieHeader) as Record<string, string>)
-      : {};
+    const cookies = parseCookies(event.headers.get("cookie"));
 
     return {
       type: "core",

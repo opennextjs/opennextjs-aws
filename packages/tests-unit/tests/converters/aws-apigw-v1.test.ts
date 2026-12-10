@@ -59,6 +59,30 @@ describe("convertTo", () => {
 });
 
 describe("convertFrom", () => {
+  function createGetEvent(
+    headers: APIGatewayProxyEvent["headers"],
+    multiValueHeaders?: APIGatewayProxyEvent["multiValueHeaders"],
+  ): APIGatewayProxyEvent {
+    return {
+      body: null,
+      headers,
+      multiValueHeaders: multiValueHeaders as any,
+      httpMethod: "GET",
+      isBase64Encoded: false,
+      path: "/",
+      pathParameters: null,
+      queryStringParameters: null,
+      multiValueQueryStringParameters: null,
+      stageVariables: null,
+      requestContext: {
+        identity: {
+          sourceIp: "::1",
+        },
+      } as any,
+      resource: "",
+    };
+  }
+
   it("Should convert a simple APIGatewayProxyEvent", async () => {
     const event: APIGatewayProxyEvent = {
       body: JSON.stringify({ message: "Hello, world!" }),
@@ -253,7 +277,7 @@ describe("convertFrom", () => {
       body: Buffer.from('{"message":"Hello, world!"}'),
       headers: {
         "content-type": "application/json",
-        cookie: "test1=1,test2=2",
+        cookie: "test1=1; test2=2",
       },
       remoteAddress: "::1",
       query: {},
@@ -262,6 +286,45 @@ describe("convertFrom", () => {
         test2: "2",
       },
     });
+  });
+
+  it("Should parse a Cookie header with several cookies", async () => {
+    const cookie = "foo=bar; token=abc==; hello=hello%20world";
+    const response = await converter.convertFrom(
+      createGetEvent({ Cookie: cookie }, { Cookie: [cookie] }),
+    );
+
+    expect(response.cookies).toEqual({
+      foo: "bar",
+      token: "abc==",
+      hello: "hello world",
+    });
+  });
+
+  it("Should join several Cookie values", async () => {
+    const response = await converter.convertFrom(
+      createGetEvent({ Cookie: "b=2" }, { Cookie: ["a=1", "b=2"] }),
+    );
+
+    expect(response.headers.cookie).toBe("a=1; b=2");
+    expect(response.cookies).toEqual({ a: "1", b: "2" });
+  });
+
+  it("Should parse the Cookie header without multiValueHeaders", async () => {
+    const response = await converter.convertFrom(
+      createGetEvent({ Cookie: "a=1; b=2" }),
+    );
+
+    expect(response.headers.cookie).toBe("a=1; b=2");
+    expect(response.cookies).toEqual({ a: "1", b: "2" });
+  });
+
+  it("Should keep the first value of a duplicate cookie", async () => {
+    const response = await converter.convertFrom(
+      createGetEvent({ Cookie: "a=3" }, { Cookie: ["a=1; a=2", "a=3"] }),
+    );
+
+    expect(response.cookies).toEqual({ a: "1" });
   });
 
   it("Should handle base64 encoded body", async () => {

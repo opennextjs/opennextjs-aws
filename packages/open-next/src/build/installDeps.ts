@@ -7,35 +7,45 @@ import type { InstallOptions } from "types/open-next";
 
 import logger from "../logger.js";
 
+/**
+ * Installs the configured packages into `outputDir/node_modules`.
+ *
+ * The packages are installed in a temp directory for the target os/cpu/libc and then copied over.
+ * Failures do not throw: they are logged as errors, the bundle is then missing the dependencies.
+ *
+ * @param outputDir Directory of the function bundle to install the dependencies into.
+ * @param installOptions Install options, nothing is installed when `undefined`.
+ */
 export function installDependencies(
   outputDir: string,
   installOptions?: InstallOptions,
 ) {
+  if (!installOptions) {
+    return;
+  }
+  const name = path.basename(outputDir);
   try {
-    if (!installOptions) {
-      return;
-    }
-    const name = outputDir.split("/").pop();
     // First we create a tempDir
     const tempInstallDir = fs.mkdtempSync(
       path.join(os.tmpdir(), `open-next-install-${name}`),
     );
     logger.info(`Installing dependencies for ${name}...`);
+    if (installOptions.nodeVersion) {
+      logger.warn(
+        "install.nodeVersion is deprecated and ignored (npm no longer supports --target)",
+      );
+    }
     // We then need to run install in the tempDir
     // We don't install in the output dir directly because it could contain a package.json, and npm would then try to reinstall not complete deps from tracing the files
-    const archOption = installOptions.arch
-      ? `--arch=${installOptions.arch}`
-      : "";
-    const targetOption = installOptions.nodeVersion
-      ? `--target=${installOptions.nodeVersion}`
-      : "";
+    // npm filters platform-specific optional dependencies (e.g. sharp's @img/* packages) by --cpu; npm 12 rejects (npm 11 warns) both --arch and --target
+    const cpuOption = installOptions.arch ? `--cpu=${installOptions.arch}` : "";
     const libcOption = installOptions.libc
       ? `--libc=${installOptions.libc}`
       : "";
     const osOption = `--os=${installOptions.os ?? "linux"}`;
 
     const additionalArgs = installOptions.additionalArgs ?? "";
-    const installCommand = `npm install ${osOption} ${archOption} ${targetOption} ${libcOption} ${additionalArgs} ${installOptions.packages.join(" ")}`;
+    const installCommand = `npm install ${osOption} ${cpuOption} ${libcOption} ${additionalArgs} ${installOptions.packages.join(" ")}`;
     execSync(installCommand, {
       stdio: "pipe",
       cwd: tempInstallDir,
@@ -84,6 +94,8 @@ export function installDependencies(
     logger.info(`Dependencies installed for ${name}`);
   } catch (e: any) {
     logger.error(e.toString());
-    logger.error("Could not install dependencies");
+    logger.error(
+      `Could not install ${installOptions.packages.join(", ")} for ${name}, the function may fail at runtime`,
+    );
   }
 }

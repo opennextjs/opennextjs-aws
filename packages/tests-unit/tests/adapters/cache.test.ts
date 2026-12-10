@@ -1,6 +1,8 @@
 /* eslint-disable sonarjs/no-duplicate-string */
 import Cache, { SOFT_TAG_PREFIX } from "@opennextjs/aws/adapters/cache.js";
+import type { CacheControl } from "@opennextjs/aws/types/cache.js";
 import { RequestCache } from "@opennextjs/aws/utils/requestCache.js";
+import { SharedCacheControls } from "next/dist/server/lib/incremental-cache/shared-cache-controls.external.js";
 import { type Mock, vi } from "vitest";
 
 declare global {
@@ -12,10 +14,16 @@ declare global {
 
 describe("CacheHandler", () => {
   let cache: Cache;
+  // `set` registers writes as detached work on the request's promise runner. Tests that assert
+  // on what a write did need to wait for that work.
+  let detachedWrites: Promise<unknown>[];
+  const awaitDetachedWrites = () => Promise.all(detachedWrites);
 
   vi.useFakeTimers().setSystemTime("2024-01-02T00:00:00Z");
   const getFetchCacheSpy = vi.spyOn(Cache.prototype, "getFetchCache");
   const getIncrementalCache = vi.spyOn(Cache.prototype, "getIncrementalCache");
+
+  const onTagCacheResult = vi.fn().mockResolvedValue(undefined);
 
   const incrementalCache = {
     name: "mock",
@@ -25,6 +33,7 @@ describe("CacheHandler", () => {
         body: "{}",
       },
       lastModified: Date.now(),
+      onTagCacheResult,
     }),
     set: vi.fn(),
     delete: vi.fn(),
@@ -49,6 +58,7 @@ describe("CacheHandler", () => {
   const invalidateCdnHandler = {
     name: "mock",
     invalidatePaths: vi.fn(),
+    invalidateTags: undefined as Mock | undefined,
   };
   globalThis.cdnInvalidationHandler = invalidateCdnHandler;
 
@@ -60,10 +70,14 @@ describe("CacheHandler", () => {
     vi.clearAllMocks();
 
     // Reset the getStore mock to return a fresh Set for each test
+    detachedWrites = [];
     (globalThis.__openNextAls.getStore as Mock).mockReturnValue({
       pendingPromiseRunner: {
         withResolvers: vi.fn().mockReturnValue({
           resolve: vi.fn(),
+        }),
+        add: vi.fn((promise: Promise<unknown>) => {
+          detachedWrites.push(promise);
         }),
       },
       writtenTags: new Set(),
@@ -79,6 +93,7 @@ describe("CacheHandler", () => {
     globalThis.nextVersion = "14.0.0";
     tagCache.mode = "original";
     tagCache.getPathsByTags = undefined;
+    invalidateCdnHandler.invalidateTags = undefined;
   });
 
   describe("get", () => {
@@ -253,6 +268,123 @@ describe("CacheHandler", () => {
           await cache.get("key", { kind: "FETCH", tags: ["tag1"] });
 
           expect(tagCache.isStale).not.toHaveBeenCalled();
+        });
+      });
+
+      describe("onTagCacheResult", () => {
+        it("Should call onTagCacheResult with hasBeenRevalidated: false and isStaleFromTag: false on cache hit", async () => {
+          await cache.get("key", { fetchCache: true });
+
+          expect(onTagCacheResult).toHaveBeenCalledWith({
+            hasBeenRevalidated: false,
+            isStaleFromTag: false,
+          });
+        });
+
+        it("Should call onTagCacheResult with hasBeenRevalidated: true when fetch cache is expired", async () => {
+          tagCache.getLastModified.mockResolvedValueOnce(-1);
+
+          await cache.get("key", { fetchCache: true });
+
+          expect(onTagCacheResult).toHaveBeenCalledWith({
+            hasBeenRevalidated: true,
+            isStaleFromTag: false,
+          });
+        });
+
+        it("Should call onTagCacheResult with hasBeenRevalidated: true when the soft tag path has been revalidated", async () => {
+          // The entry key is not revalidated...
+          tagCache.getLastModified.mockResolvedValueOnce(Date.now());
+          // ...but the path from the soft tags is
+          tagCache.getLastModified.mockResolvedValueOnce(-1);
+
+          const result = await cache.get("key", {
+            kind: "FETCH",
+            softTags: [`${SOFT_TAG_PREFIX}path`],
+          });
+
+          expect(result).toBeNull();
+          expect(tagCache.getLastModified).toHaveBeenLastCalledWith(
+            "path",
+            expect.any(Number),
+          );
+          expect(onTagCacheResult).toHaveBeenCalledOnce();
+          expect(onTagCacheResult).toHaveBeenCalledWith({
+            hasBeenRevalidated: true,
+            isStaleFromTag: false,
+          });
+        });
+
+        it("Should call onTagCacheResult with isStaleFromTag: true when fetch cache tag is stale (next16)", async () => {
+          globalThis.nextVersion = "16.0.0";
+          tagCache.mode = "nextMode";
+          tagCache.hasBeenRevalidated.mockResolvedValueOnce(false);
+          tagCache.isStale.mockResolvedValueOnce(true);
+          incrementalCache.get.mockResolvedValueOnce({
+            onTagCacheResult,
+            value: {
+              kind: "FETCH",
+              data: {
+                headers: {},
+                body: "{}",
+                url: "https://example.com",
+                status: 200,
+              },
+            },
+            lastModified: Date.now(),
+          });
+
+          await cache.get("key", { kind: "FETCH", tags: ["tag1"] });
+
+          expect(onTagCacheResult).toHaveBeenCalledWith({
+            hasBeenRevalidated: false,
+            isStaleFromTag: true,
+          });
+        });
+
+        it("Should call onTagCacheResult with the unmodified entry before returning it", async () => {
+          let returned = false;
+          const observed: unknown[] = [];
+          const entry = {
+            value: {
+              kind: "FETCH",
+              data: {
+                headers: { "x-next-cache-tags": "tag1" },
+                body: "{}",
+                url: "https://example.com",
+                status: 200,
+              },
+              tags: ["tag1"],
+            },
+            lastModified: Date.now(),
+            onTagCacheResult: vi.fn(async () => {
+              observed.push({
+                returned,
+                value: structuredClone(entry.value),
+                lastModified: entry.lastModified,
+              });
+            }),
+          };
+          const snapshot = {
+            value: structuredClone(entry.value),
+            lastModified: entry.lastModified,
+          };
+          incrementalCache.get.mockResolvedValueOnce(entry);
+
+          await cache.get("key", { kind: "FETCH", tags: ["tag1"] }).then(() => {
+            returned = true;
+          });
+
+          expect(observed).toEqual([{ returned: false, ...snapshot }]);
+        });
+
+        it("Should return the entry when onTagCacheResult throws", async () => {
+          onTagCacheResult.mockRejectedValueOnce(new Error("hook error"));
+
+          const result = await cache.get("key", { fetchCache: true });
+
+          expect(result).not.toBeNull();
+          expect(onTagCacheResult).toHaveBeenCalledOnce();
         });
       });
     });
@@ -567,6 +699,188 @@ describe("CacheHandler", () => {
         });
       });
 
+      // Next.js reads an entry with a `null` value as a cached `notFound: true`, and
+      // applies its own SWR (`isStale: true`) check against `lastModified` and `cacheControl`.
+      it("Should return a null value when cache data type is notFound", async () => {
+        globalThis.nextVersion = "16.4.1";
+        incrementalCache.get.mockResolvedValueOnce({
+          value: { type: "notFound", revalidate: 120, expire: 3600 },
+          lastModified: Date.now(),
+        });
+
+        const result = await cache.get("key", { kindHint: "pages" });
+
+        expect(result).toEqual({
+          value: null,
+          lastModified: Date.now(),
+          cacheControl: { revalidate: 120, expire: 3600 },
+        });
+      });
+
+      it("Should still return the notFound entry when past its revalidate so Next.js serves stale-while-revalidate", async () => {
+        globalThis.nextVersion = "16.4.1";
+        const staleTime = Date.now() - 121 * 1000;
+        incrementalCache.get.mockResolvedValueOnce({
+          value: { type: "notFound", revalidate: 120 },
+          lastModified: staleTime,
+        });
+
+        const result = await cache.get("key", { kindHint: "pages" });
+
+        expect(result).toEqual({
+          value: null,
+          lastModified: staleTime,
+          cacheControl: { revalidate: 120, expire: undefined },
+        });
+      });
+
+      it("Should keep the first cache hit's lastModified across subsequent reads in the same request", async () => {
+        globalThis.nextVersion = "16.4.1";
+        const notFoundTime = Date.now() - 121 * 1000;
+        const custom404Time = Date.now() - 10 * 1000;
+        const store: Record<string, any> = {
+          pendingPromiseRunner: {
+            withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
+          },
+          writtenTags: new Set(),
+          requestCache: new RequestCache(),
+        };
+        (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
+
+        incrementalCache.get
+          .mockResolvedValueOnce({
+            value: { type: "notFound", revalidate: 120 },
+            lastModified: notFoundTime,
+          })
+          .mockResolvedValueOnce({
+            value: { type: "page", html: "<h1>404</h1>", json: {} },
+            lastModified: custom404Time,
+          });
+
+        await cache.get("/posts/missing", { kindHint: "pages" });
+        await cache.get("/404", { kindHint: "pages" });
+
+        expect(store.lastModified).toEqual(notFoundTime);
+      });
+
+      it("Should not record an entry returned as a miss in the store", async () => {
+        globalThis.nextVersion = "16.4.1";
+        const store: Record<string, any> = {
+          pendingPromiseRunner: {
+            withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
+          },
+          writtenTags: new Set(),
+          requestCache: new RequestCache(),
+        };
+        (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
+        const pageTime = Date.now() - 10 * 1000;
+
+        incrementalCache.get
+          // No html: returned as a miss
+          .mockResolvedValueOnce({
+            value: { type: "page", json: {} },
+            lastModified: Date.now() - 20 * 1000,
+          })
+          .mockResolvedValueOnce({
+            value: { type: "page", html: "<h1>page</h1>", json: {} },
+            lastModified: pageTime,
+          });
+
+        expect(await cache.get("/no-html", { kindHint: "pages" })).toBeNull();
+        expect(store.lastModified).toBeUndefined();
+
+        await cache.get("/page", { kindHint: "pages" });
+        expect(store.lastModified).toEqual(pageTime);
+      });
+
+      // A build time entry: the lifetime comes from the prerender manifest, and without
+      // `revalidate` the entry is kept until the next deployment.
+      it("Should return a notFound entry without revalidate", async () => {
+        globalThis.nextVersion = "16.4.1";
+        const entryTime = Date.now() - 365 * 24 * 3600 * 1000;
+        incrementalCache.get.mockResolvedValueOnce({
+          value: { type: "notFound" },
+          lastModified: entryTime,
+        });
+
+        const result = await cache.get("key", { kindHint: "pages" });
+
+        expect(result).toEqual({
+          value: null,
+          lastModified: entryTime,
+          cacheControl: undefined,
+        });
+      });
+
+      // Only in original mode: in next mode, the entry has no tags so it is never stale by tag.
+      it("Should return a stale notFound entry when its path is stale by tag", async () => {
+        globalThis.nextVersion = "16.4.1";
+        tagCache.isStale.mockResolvedValueOnce(true);
+        const store: Record<string, any> = {
+          pendingPromiseRunner: {
+            withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
+          },
+          writtenTags: new Set(),
+          requestCache: new RequestCache(),
+        };
+        (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
+        const entryTime = Date.now();
+        incrementalCache.get.mockResolvedValueOnce({
+          value: { type: "notFound", revalidate: 120 },
+          lastModified: entryTime,
+        });
+
+        const result = await cache.get("key", { kindHint: "pages" });
+
+        expect(result).toEqual({
+          value: null,
+          lastModified: Date.now() - 120 * 1000 - 1,
+          cacheControl: { revalidate: 120, expire: undefined },
+        });
+        expect(store.lastModified).toEqual(entryTime);
+      });
+
+      it("Should return null for a notFound entry revalidated in original mode", async () => {
+        globalThis.nextVersion = "16.4.1";
+        tagCache.getLastModified.mockResolvedValueOnce(-1);
+        const store: Record<string, any> = {
+          pendingPromiseRunner: {
+            withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
+          },
+          writtenTags: new Set(),
+          requestCache: new RequestCache(),
+        };
+        (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
+        incrementalCache.get.mockResolvedValueOnce({
+          value: { type: "notFound", revalidate: 120 },
+          lastModified: Date.now(),
+        });
+
+        const result = await cache.get("key", { kindHint: "pages" });
+
+        expect(tagCache.getLastModified).toHaveBeenCalledWith(
+          "key",
+          Date.now(),
+        );
+        expect(result).toBeNull();
+        expect(store.lastModified).toBeUndefined();
+      });
+
+      it("Should return null for a notFound entry when cachePagesNotFound is false", async () => {
+        globalThis.nextVersion = "16.4.1";
+        globalThis.openNextConfig.cachePagesNotFound = false;
+        incrementalCache.get.mockResolvedValueOnce({
+          value: { type: "notFound", revalidate: 120 },
+          lastModified: Date.now(),
+          onTagCacheResult,
+        });
+
+        const result = await cache.get("key", { kindHint: "pages" });
+
+        expect(result).toBeNull();
+        expect(onTagCacheResult).not.toHaveBeenCalled();
+      });
+
       it("Should return null when incremental cache fails", async () => {
         incrementalCache.get.mockRejectedValueOnce(new Error("Error"));
 
@@ -581,7 +895,7 @@ describe("CacheHandler", () => {
           globalThis.nextVersion = "16.0.0";
         });
 
-        it("Should set store.lastModified to 1 when tag is stale", async () => {
+        it("Should keep the entry's lastModified in the store when tag is stale", async () => {
           tagCache.isStale.mockResolvedValueOnce(true);
           const cachedLastModified = Date.now();
           const store: Record<string, any> = {
@@ -601,11 +915,12 @@ describe("CacheHandler", () => {
 
           expect(result).not.toBeNull();
           expect(result?.lastModified).toEqual(1);
-          expect(store.lastModified).toEqual(1);
+          expect(store.lastModified).toEqual(cachedLastModified);
         });
 
         it("Should set lastModified to 1 when tag is stale before 16.3", async () => {
           tagCache.isStale.mockResolvedValueOnce(true);
+          const cachedLastModified = Date.now();
           const store: Record<string, any> = {
             pendingPromiseRunner: {
               withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
@@ -616,18 +931,19 @@ describe("CacheHandler", () => {
           (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
           incrementalCache.get.mockResolvedValueOnce({
             value: { type: "route", body: "{}", revalidate: 3600 },
-            lastModified: Date.now(),
+            lastModified: cachedLastModified,
           });
 
           const result = await cache.get("key", { kindHint: "app" });
 
           expect(result?.lastModified).toEqual(1);
-          expect(store.lastModified).toEqual(1);
+          expect(store.lastModified).toEqual(cachedLastModified);
         });
 
         it("Should return a lastModified just past the revalidate window when tag is stale from 16.3", async () => {
           globalThis.nextVersion = "16.3.0";
           tagCache.isStale.mockResolvedValueOnce(true);
+          const cachedLastModified = Date.now();
           const store: Record<string, any> = {
             pendingPromiseRunner: {
               withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
@@ -638,7 +954,7 @@ describe("CacheHandler", () => {
           (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
           incrementalCache.get.mockResolvedValueOnce({
             value: { type: "route", body: "{}", revalidate: 3600 },
-            lastModified: Date.now(),
+            lastModified: cachedLastModified,
           });
 
           const now = Date.now();
@@ -650,13 +966,14 @@ describe("CacheHandler", () => {
             now - 3600 * 1000 - 1,
           );
           expect(result?.lastModified).toBeLessThan(now - 3599 * 1000);
-          // The store keeps the sentinel so that the revalidation queue keeps deduplicating.
-          expect(store.lastModified).toEqual(1);
+          // The store keeps the entry's real time for the revalidation queue, not the offset reported to Next.
+          expect(store.lastModified).toEqual(cachedLastModified);
         });
 
         it("Should set lastModified to 1 from 16.3 when the entry has no revalidate", async () => {
           globalThis.nextVersion = "16.3.0";
           tagCache.isStale.mockResolvedValueOnce(true);
+          const cachedLastModified = Date.now();
           const store: Record<string, any> = {
             pendingPromiseRunner: {
               withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
@@ -667,13 +984,13 @@ describe("CacheHandler", () => {
           (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
           incrementalCache.get.mockResolvedValueOnce({
             value: { type: "route", body: "{}" },
-            lastModified: Date.now(),
+            lastModified: cachedLastModified,
           });
 
           const result = await cache.get("key", { kindHint: "app" });
 
           expect(result?.lastModified).toEqual(1);
-          expect(store.lastModified).toEqual(1);
+          expect(store.lastModified).toEqual(cachedLastModified);
         });
 
         it("Should set store.lastModified to original lastModified when tag is not stale", async () => {
@@ -708,14 +1025,376 @@ describe("CacheHandler", () => {
           expect(tagCache.isStale).not.toHaveBeenCalled();
         });
       });
+
+      describe("onTagCacheResult", () => {
+        it("Should call onTagCacheResult with hasBeenRevalidated: false and isStaleFromTag: false on cache hit", async () => {
+          await cache.get("key", { kindHint: "app" });
+
+          expect(onTagCacheResult).toHaveBeenCalledWith({
+            hasBeenRevalidated: false,
+            isStaleFromTag: false,
+          });
+        });
+
+        it("Should call onTagCacheResult with hasBeenRevalidated: true when cache is expired", async () => {
+          tagCache.getLastModified.mockResolvedValueOnce(-1);
+          incrementalCache.get.mockResolvedValueOnce({
+            onTagCacheResult,
+            value: { type: "route", body: "{}" },
+            lastModified: Date.now(),
+          });
+
+          await cache.get("key", { kindHint: "app" });
+
+          expect(onTagCacheResult).toHaveBeenCalledWith({
+            hasBeenRevalidated: true,
+            isStaleFromTag: false,
+          });
+        });
+
+        it("Should call onTagCacheResult with isStaleFromTag: true when cache tag is stale (next16)", async () => {
+          globalThis.nextVersion = "16.0.0";
+          tagCache.isStale.mockResolvedValueOnce(true);
+          incrementalCache.get.mockResolvedValueOnce({
+            onTagCacheResult,
+            value: { type: "route", body: "{}" },
+            lastModified: Date.now(),
+          });
+
+          await cache.get("key", { kindHint: "app" });
+
+          expect(onTagCacheResult).toHaveBeenCalledWith({
+            hasBeenRevalidated: false,
+            isStaleFromTag: true,
+          });
+        });
+
+        it("Should call onTagCacheResult without checking the tag cache when shouldBypassTagCache is true", async () => {
+          incrementalCache.get.mockResolvedValueOnce({
+            onTagCacheResult,
+            value: { type: "route", body: "{}" },
+            lastModified: Date.now(),
+            shouldBypassTagCache: true,
+          });
+
+          await cache.get("key", { kindHint: "app" });
+
+          expect(tagCache.getLastModified).not.toHaveBeenCalled();
+          expect(tagCache.isStale).not.toHaveBeenCalled();
+          expect(onTagCacheResult).toHaveBeenCalledOnce();
+          expect(onTagCacheResult).toHaveBeenCalledWith({
+            hasBeenRevalidated: false,
+            isStaleFromTag: false,
+          });
+        });
+
+        it("Should not call onTagCacheResult on a cache miss", async () => {
+          incrementalCache.get.mockResolvedValueOnce(null);
+
+          const result = await cache.get("key", { kindHint: "app" });
+
+          expect(result).toBeNull();
+          expect(onTagCacheResult).not.toHaveBeenCalled();
+        });
+
+        it("Should return the entry when onTagCacheResult is not defined", async () => {
+          incrementalCache.get.mockResolvedValueOnce({
+            value: { type: "route", body: "{}" },
+            lastModified: Date.now(),
+          });
+
+          const result = await cache.get("key", { kindHint: "app" });
+
+          expect(result).not.toBeNull();
+        });
+
+        it("Should report out-of-order verdicts to the callback of the entry they are about", async () => {
+          let markRevalidatedCheckStarted!: () => void;
+          let resolveRevalidatedCheck!: (value: number) => void;
+          const revalidatedCheckStarted = new Promise<void>((resolve) => {
+            markRevalidatedCheckStarted = resolve;
+          });
+          const revalidatedCheck = new Promise<number>((resolve) => {
+            resolveRevalidatedCheck = resolve;
+          });
+          tagCache.getLastModified
+            .mockImplementationOnce(() => {
+              markRevalidatedCheckStarted();
+              return revalidatedCheck;
+            })
+            .mockResolvedValueOnce(2000);
+          const revalidatedCallback = vi.fn().mockResolvedValue(undefined);
+          const freshCallback = vi.fn().mockResolvedValue(undefined);
+          incrementalCache.get
+            .mockResolvedValueOnce({
+              value: { type: "route", body: "{}" },
+              lastModified: 1000,
+              onTagCacheResult: revalidatedCallback,
+            })
+            .mockResolvedValueOnce({
+              value: { type: "route", body: "{}" },
+              lastModified: 2000,
+              onTagCacheResult: freshCallback,
+            });
+
+          const revalidatedRead = cache.get("key", { kindHint: "app" });
+          await revalidatedCheckStarted;
+
+          // The second read finishes validation first.
+          expect(await cache.get("key", { kindHint: "app" })).not.toBeNull();
+          expect(freshCallback).toHaveBeenCalledOnce();
+          expect(revalidatedCallback).not.toHaveBeenCalled();
+
+          resolveRevalidatedCheck(-1);
+          expect(await revalidatedRead).toBeNull();
+          expect(revalidatedCallback).toHaveBeenCalledOnce();
+          expect(revalidatedCallback).toHaveBeenCalledWith({
+            hasBeenRevalidated: true,
+            isStaleFromTag: false,
+          });
+          expect(freshCallback).toHaveBeenCalledOnce();
+          expect(freshCallback).toHaveBeenCalledWith({
+            hasBeenRevalidated: false,
+            isStaleFromTag: false,
+          });
+        });
+
+        it("Should call onTagCacheResult with the unmodified entry before returning it", async () => {
+          let returned = false;
+          const observed: unknown[] = [];
+          const entry = {
+            value: {
+              type: "app",
+              html: "<html></html>",
+              rsc: "rsc",
+              meta: { status: 200, headers: { "x-next-cache-tags": "tag1" } },
+              revalidate: 60,
+            },
+            lastModified: Date.now(),
+            onTagCacheResult: vi.fn(async () => {
+              observed.push({
+                returned,
+                value: structuredClone(entry.value),
+                lastModified: entry.lastModified,
+              });
+            }),
+          };
+          const snapshot = {
+            value: structuredClone(entry.value),
+            lastModified: entry.lastModified,
+          };
+          incrementalCache.get.mockResolvedValueOnce(entry);
+
+          await cache.get("key", { kindHint: "app" }).then(() => {
+            returned = true;
+          });
+
+          expect(observed).toEqual([{ returned: false, ...snapshot }]);
+        });
+
+        it("Should return the entry when onTagCacheResult throws", async () => {
+          onTagCacheResult.mockRejectedValueOnce(new Error("hook error"));
+
+          const result = await cache.get("key", { kindHint: "app" });
+
+          expect(result).not.toBeNull();
+          expect(onTagCacheResult).toHaveBeenCalledOnce();
+        });
+      });
+
+      describe("cache control", () => {
+        // The map Next.js < 16.4 reads the lifetime of routes from.
+        const recordedCacheControls = (
+          SharedCacheControls as unknown as {
+            cacheControls: Map<string, CacheControl>;
+          }
+        ).cacheControls;
+        const SCOPED_KEY = `/route-cache/APP_PAGE/${"a".repeat(64)}/$/isr`;
+        const getEntry = (entry: Record<string, unknown>) => {
+          incrementalCache.get.mockResolvedValueOnce({
+            value: { type: "route", body: "{}", ...entry },
+            lastModified: Date.now(),
+          });
+          return cache.get(SCOPED_KEY, { kindHint: "app" });
+        };
+
+        beforeEach(() => {
+          globalThis.nextVersion = "16.4.1";
+          recordedCacheControls.clear();
+        });
+
+        it.each([
+          {
+            stored: { revalidate: 120, expire: 3600 },
+            expected: { revalidate: 120, expire: 3600 },
+          },
+          { stored: { revalidate: 120 }, expected: { revalidate: 120 } },
+          { stored: { revalidate: false }, expected: { revalidate: false } },
+          // Build time entries have no stored lifetime
+          { stored: {}, expected: undefined },
+        ])(
+          "Should report $expected for an entry stored with $stored",
+          async ({ stored, expected }) => {
+            const result = await getEntry(stored);
+
+            expect(result?.cacheControl).toEqual(expected);
+          },
+        );
+
+        it.each([
+          { type: "app", html: "<html></html>", rsc: "rsc" },
+          { type: "page", html: "<html></html>", json: {} },
+          { type: "redirect", props: {} },
+        ])("Should report the lifetime of a $type entry", async (entry) => {
+          const result = await getEntry({ ...entry, revalidate: 120 });
+
+          expect(result?.cacheControl).toEqual({ revalidate: 120 });
+        });
+
+        it.each([
+          {
+            stored: { revalidate: 120, expire: 3600 },
+            cacheControl: { revalidate: 120, expire: 3600 },
+            lastModified: Date.now() - 120_001,
+          },
+          // Next.js would serve the entry as a hit with `revalidate: false`.
+          {
+            stored: { revalidate: false },
+            cacheControl: { revalidate: 1 },
+            lastModified: 1,
+          },
+          // Next.js would use the `expire` of the prerender manifest and revalidate it
+          // in the foreground.
+          { stored: {}, cacheControl: { revalidate: 1 }, lastModified: 1 },
+        ])(
+          "Should report a stale entry stored with $stored as stale",
+          async ({ stored, cacheControl, lastModified }) => {
+            tagCache.isStale.mockResolvedValueOnce(true);
+
+            const result = await getEntry(stored);
+
+            expect(result?.cacheControl).toStrictEqual(cacheControl);
+            expect(result?.lastModified).toEqual(lastModified);
+          },
+        );
+
+        it("Should not report a lifetime for a fetch entry", async () => {
+          incrementalCache.get.mockResolvedValueOnce({
+            value: { kind: "FETCH", data: {}, revalidate: 120 },
+            lastModified: Date.now(),
+          });
+
+          const result = await cache.get(SCOPED_KEY, { kindHint: "fetch" });
+
+          expect(result).not.toHaveProperty("cacheControl");
+          expect(recordedCacheControls.size).toEqual(0);
+        });
+
+        describe("record for Next.js < 16.4", () => {
+          it.each([
+            { version: "15.5.28", recorded: true },
+            { version: "16.3.8", recorded: true },
+            // Next.js reads the returned lifetime
+            { version: "16.4.1", recorded: false },
+            // The map is not keyed by route cache key
+            { version: "15.5.26", recorded: false },
+            { version: "16.3.7", recorded: false },
+          ])(
+            "Should record the lifetime on Next.js $version: $recorded",
+            async ({ version, recorded }) => {
+              globalThis.nextVersion = version;
+
+              await getEntry({ revalidate: 120, expire: 3600 });
+
+              expect(Object.fromEntries(recordedCacheControls)).toEqual(
+                recorded
+                  ? { [SCOPED_KEY]: { revalidate: 120, expire: 3600 } }
+                  : {},
+              );
+            },
+          );
+
+          it("Should overwrite the recorded lifetime", async () => {
+            globalThis.nextVersion = "15.5.28";
+            recordedCacheControls.set(SCOPED_KEY, { revalidate: 60 });
+
+            await getEntry({ revalidate: 120, expire: 3600 });
+
+            expect(recordedCacheControls.get(SCOPED_KEY)).toEqual({
+              revalidate: 120,
+              expire: 3600,
+            });
+          });
+
+          it("Should not record an entry without lifetime", async () => {
+            globalThis.nextVersion = "15.5.28";
+
+            await getEntry({});
+
+            expect(recordedCacheControls.size).toEqual(0);
+          });
+
+          it("Should still return the entry when the Next.js map can not be loaded", async () => {
+            const sharedCacheControlsModule =
+              "next/dist/server/lib/incremental-cache/shared-cache-controls.external.js";
+            vi.resetModules();
+            vi.doMock(sharedCacheControlsModule, () => {
+              throw new Error("Cannot find module");
+            });
+            try {
+              const { default: FreshCache } = await import(
+                "@opennextjs/aws/adapters/cache.js"
+              );
+              globalThis.nextVersion = "15.5.28";
+              incrementalCache.get.mockResolvedValueOnce({
+                value: { type: "route", body: "{}", revalidate: 120 },
+                lastModified: Date.now(),
+              });
+
+              const result = await new FreshCache().get(SCOPED_KEY, {
+                kindHint: "app",
+              });
+
+              expect(result?.cacheControl).toEqual({ revalidate: 120 });
+              expect(recordedCacheControls.size).toEqual(0);
+            } finally {
+              vi.doUnmock(sharedCacheControlsModule);
+            }
+          });
+        });
+      });
     });
   });
 
   describe("set", () => {
-    it("Should delete cache when data is undefined", async () => {
-      await cache.set("key", undefined);
+    // Next.js sets a `null` value for a page whose `getStaticProps` returns `notFound: true`.
+    it.each([null, undefined])(
+      "Should store a not found entry when data is %s",
+      async (data) => {
+        await cache.set("key", data as any, {
+          cacheControl: { revalidate: 120, expire: 3600 },
+        });
+        await awaitDetachedWrites();
 
-      expect(incrementalCache.delete).toHaveBeenCalled();
+        expect(incrementalCache.delete).not.toHaveBeenCalled();
+        expect(incrementalCache.set).toHaveBeenCalledWith(
+          "key",
+          { type: "notFound", revalidate: 120, expire: 3600 },
+          "cache",
+        );
+      },
+    );
+
+    it("Should delete the entry for a not found page when cachePagesNotFound is false", async () => {
+      globalThis.openNextConfig.cachePagesNotFound = false;
+
+      await cache.set("key", null as any, {
+        cacheControl: { revalidate: 120, expire: 3600 },
+      });
+      await awaitDetachedWrites();
+
+      expect(incrementalCache.set).not.toHaveBeenCalled();
+      expect(incrementalCache.delete).toHaveBeenCalledWith("key");
     });
 
     it("Should set cache when for ROUTE", async () => {
@@ -882,6 +1561,7 @@ describe("CacheHandler", () => {
       tagCache.getByPath.mockResolvedValueOnce(["existing-tag"]);
 
       await cache.set("key", data);
+      await awaitDetachedWrites();
 
       expect(tagCache.getByPath).toHaveBeenCalledWith("key");
       expect(tagCache.writeTags).toHaveBeenCalledTimes(1);
@@ -1009,6 +1689,64 @@ describe("CacheHandler", () => {
       );
     });
 
+    it.each([
+      { ctx: undefined, stored: {} },
+      { ctx: 60, stored: { revalidate: 60 } },
+      { ctx: false, stored: { revalidate: false } },
+      { ctx: { revalidate: 60 }, stored: { revalidate: 60 } },
+      {
+        ctx: { cacheControl: { revalidate: 120 } },
+        stored: { revalidate: 120 },
+      },
+      {
+        ctx: { cacheControl: { revalidate: 120, expire: 3600 } },
+        stored: { revalidate: 120, expire: 3600 },
+      },
+      { ctx: { fetchCache: false }, stored: {} },
+    ] as const)(
+      "Should store the lifetime from the context $ctx",
+      async ({ ctx, stored }) => {
+        await cache.set("key", { kind: "REDIRECT", props: {} }, ctx as any);
+        await awaitDetachedWrites();
+
+        expect(incrementalCache.set).toHaveBeenCalledWith(
+          "key",
+          { type: "redirect", props: {}, ...stored },
+          "cache",
+        );
+      },
+    );
+
+    it.each([
+      { kind: "APP_ROUTE", body: Buffer.from("{}"), status: 200, headers: {} },
+      {
+        kind: "PAGES",
+        html: "<html></html>",
+        pageData: {},
+        status: 200,
+        headers: {},
+      },
+      {
+        kind: "APP_PAGE",
+        html: "<html></html>",
+        rscData: Buffer.from("rsc"),
+        status: 200,
+        headers: {},
+      },
+    ])("Should store the lifetime of a $kind entry", async (data) => {
+      globalThis.nextVersion = "16.4.1";
+      await cache.set("key", data as any, {
+        cacheControl: { revalidate: 120, expire: 3600 },
+      });
+      await awaitDetachedWrites();
+
+      expect(incrementalCache.set).toHaveBeenCalledWith(
+        "key",
+        expect.objectContaining({ revalidate: 120, expire: 3600 }),
+        "cache",
+      );
+    });
+
     it("Should not set cache when for IMAGE (not implemented)", async () => {
       await cache.set("key", {
         kind: "IMAGE",
@@ -1026,6 +1764,175 @@ describe("CacheHandler", () => {
       await expect(
         cache.set("key", { kind: "REDIRECT", props: {} }),
       ).resolves.not.toThrow();
+    });
+
+    describe("deferred write", () => {
+      const deferredWrite = () => {
+        let resolve!: () => void;
+        const promise = new Promise<void>((r) => {
+          resolve = r;
+        });
+        return { promise, resolve };
+      };
+
+      // Only the store write is unresolved, so a few ticks are enough for `set` to reach it.
+      const drainMicrotasks = async (ticks = 20) => {
+        for (let i = 0; i < ticks; i++) {
+          await Promise.resolve();
+        }
+      };
+
+      it("Should register the write as detached work instead of awaiting it", async () => {
+        const write = deferredWrite();
+        incrementalCache.set.mockReturnValueOnce(write.promise);
+        tagCache.getByPath.mockResolvedValueOnce([]);
+
+        let settled = false;
+        const set = cache
+          .set("key", {
+            kind: "APP_PAGE",
+            html: "<html></html>",
+            rscData: Buffer.from("rsc"),
+            status: 200,
+            headers: { "x-next-cache-tags": "new-tag" },
+          })
+          .then(() => {
+            settled = true;
+          });
+
+        await drainMicrotasks();
+
+        // `set` is done while the store write is still pending, and the write was handed to the
+        // runner instead of the response
+        expect(settled).toBe(true);
+        expect(incrementalCache.set).toHaveBeenCalled();
+        expect(detachedWrites).toHaveLength(1);
+        const [handedOver] = detachedWrites;
+        expect(tagCache.getByPath).not.toHaveBeenCalled();
+
+        write.resolve();
+
+        // The tags are only updated once the entry is in the store
+        await set;
+        await expect(handedOver).resolves.toBeUndefined();
+        expect(tagCache.getByPath).toHaveBeenCalledWith("key");
+        expect(tagCache.writeTags).toHaveBeenCalledWith([
+          { path: "key", tag: "new-tag", revalidatedAt: 1 },
+        ]);
+        expect(incrementalCache.set.mock.invocationCallOrder[0]).toBeLessThan(
+          tagCache.writeTags.mock.invocationCallOrder[0] as number,
+        );
+      });
+
+      it("Should await FETCH writes and register them as detached work", async () => {
+        const write = deferredWrite();
+        incrementalCache.set.mockReturnValueOnce(write.promise);
+
+        let settled = false;
+        const set = cache
+          .set("key", {
+            kind: "FETCH",
+            data: {
+              headers: {},
+              body: "{}",
+              url: "https://example.com",
+              status: 200,
+              tags: [],
+            },
+            revalidate: 60,
+          })
+          .then(() => {
+            settled = true;
+          });
+
+        await drainMicrotasks();
+
+        expect(settled).toBe(false);
+        expect(detachedWrites).toEqual([write.promise]);
+
+        write.resolve();
+
+        await set;
+        expect(settled).toBe(true);
+      });
+
+      it("Should swallow a failed write instead of rejecting", async () => {
+        incrementalCache.set.mockRejectedValueOnce(new Error("Error"));
+
+        await expect(
+          cache.set("key", { kind: "REDIRECT", props: {} }),
+        ).resolves.not.toThrow();
+
+        // The promise handed to the runner still settles when the write fails
+        await expect(awaitDetachedWrites()).resolves.toBeDefined();
+        // A failed store write skips the tag update
+        expect(tagCache.getByPath).not.toHaveBeenCalled();
+      });
+
+      it("Should await the write when there is no request context", async () => {
+        (globalThis.__openNextAls.getStore as Mock).mockReturnValue(undefined);
+        const write = deferredWrite();
+        incrementalCache.set.mockReturnValueOnce(write.promise);
+
+        let settled = false;
+        const set = cache
+          .set("key", { kind: "REDIRECT", props: {} })
+          .then(() => {
+            settled = true;
+          });
+
+        await drainMicrotasks();
+
+        expect(incrementalCache.set).toHaveBeenCalled();
+        expect(settled).toBe(false);
+
+        write.resolve();
+
+        await set;
+        expect(settled).toBe(true);
+      });
+    });
+  });
+
+  describe("route cache keys", () => {
+    const hash = "a".repeat(64);
+    const scopedKey = `/route-cache/APP_PAGE/${hash}/$/isr`;
+
+    it("Should use the scoped key on get", async () => {
+      globalThis.nextVersion = "16.3.8";
+
+      await cache.get(scopedKey, { kindHint: "app" });
+
+      expect(incrementalCache.get).toHaveBeenCalledWith(scopedKey, "cache");
+    });
+
+    it("Should use the scoped key on set", async () => {
+      globalThis.nextVersion = "16.3.8";
+
+      await cache.set(`/route-cache/PAGES/${hash}/$/index`, {
+        kind: "REDIRECT",
+        props: {},
+      });
+      await awaitDetachedWrites();
+
+      expect(incrementalCache.set).toHaveBeenCalledWith(
+        `/route-cache/PAGES/${hash}/$/index`,
+        { type: "redirect", props: {} },
+        "cache",
+      );
+    });
+
+    it("Should use the scoped key for a not found entry", async () => {
+      globalThis.nextVersion = "16.3.8";
+
+      await cache.set(`/route-cache/PAGES/${hash}/$/posts/1`, null as any);
+      await awaitDetachedWrites();
+
+      expect(incrementalCache.set).toHaveBeenCalledWith(
+        `/route-cache/PAGES/${hash}/$/posts/1`,
+        { type: "notFound" },
+        "cache",
+      );
     });
   });
 
@@ -1085,6 +1992,41 @@ describe("CacheHandler", () => {
       expect(invalidateCdnHandler.invalidatePaths).toHaveBeenCalled();
     });
 
+    it("Should prefer tag invalidation in original mode", async () => {
+      const invalidateTags = vi.fn();
+      invalidateCdnHandler.invalidateTags = invalidateTags;
+      tagCache.getByTag
+        .mockResolvedValueOnce(["/path1"])
+        .mockResolvedValueOnce(["/path2"]);
+
+      await cache.revalidateTag(["tag1", "tag2"]);
+
+      expect(tagCache.writeTags).toHaveBeenCalledTimes(2);
+      expect(invalidateTags).toHaveBeenCalledOnce();
+      expect(invalidateTags).toHaveBeenCalledWith(["tag1", "tag2"]);
+      expect(invalidateCdnHandler.invalidatePaths).not.toHaveBeenCalled();
+      expect(tagCache.writeTags.mock.invocationCallOrder[1]).toBeLessThan(
+        invalidateTags.mock.invocationCallOrder[0] as number,
+      );
+    });
+
+    it("Should invalidate the pathname of scoped cache keys", async () => {
+      const hash = "a".repeat(64);
+      tagCache.getByTag.mockResolvedValueOnce([
+        `route-cache/APP_PAGE/${hash}/$/isr`,
+      ]);
+      tagCache.getByPath.mockResolvedValueOnce([]);
+      await cache.revalidateTag(`${SOFT_TAG_PREFIX}/isr`);
+
+      expect(invalidateCdnHandler.invalidatePaths).toHaveBeenCalledWith([
+        {
+          initialPath: "/isr",
+          rawPath: "/isr",
+          resolvedRoutes: [{ type: "app", route: "/isr" }],
+        },
+      ]);
+    });
+
     it("Should not call invalidateCdnHandler.invalidatePaths for fetch cache key ", async () => {
       tagCache.getByTag.mockResolvedValueOnce(["123456"]);
       await cache.revalidateTag("tag");
@@ -1119,12 +2061,79 @@ describe("CacheHandler", () => {
       expect(invalidateCdnHandler.invalidatePaths).not.toHaveBeenCalled();
     });
 
+    it("Should invalidate tags without resolving paths for nextMode", async () => {
+      const invalidateTags = vi.fn();
+      invalidateCdnHandler.invalidateTags = invalidateTags;
+      tagCache.mode = "nextMode";
+      tagCache.getPathsByTags = vi.fn();
+
+      await cache.revalidateTag(["tag1", "tag2"]);
+
+      expect(tagCache.getPathsByTags).not.toHaveBeenCalled();
+      expect(tagCache.writeTags).toHaveBeenCalledTimes(1);
+      expect(invalidateTags).toHaveBeenCalledOnce();
+      expect(invalidateTags).toHaveBeenCalledWith(["tag1", "tag2"]);
+      expect(invalidateCdnHandler.invalidatePaths).not.toHaveBeenCalled();
+      expect(tagCache.writeTags.mock.invocationCallOrder[0]).toBeLessThan(
+        invalidateTags.mock.invocationCallOrder[0] as number,
+      );
+    });
+
+    it.each(["original", "nextMode"] as const)(
+      "Should call invalidateTags with the handler as `this` in %s",
+      async (mode) => {
+        class TagInvalidationHandler {
+          name = "tag-handler";
+          invalidatedTags: string[] = [];
+          invalidatePaths = vi.fn();
+          async invalidateTags(tags: string[]) {
+            this.invalidatedTags.push(...tags);
+          }
+        }
+        const handler = new TagInvalidationHandler();
+        globalThis.cdnInvalidationHandler = handler;
+        tagCache.mode = mode;
+        if (mode === "original") {
+          tagCache.getByTag.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+        }
+
+        try {
+          await cache.revalidateTag(["tag1", "tag2"]);
+        } finally {
+          globalThis.cdnInvalidationHandler = invalidateCdnHandler;
+        }
+
+        expect(handler.invalidatedTags).toEqual(["tag1", "tag2"]);
+        expect(handler.invalidatePaths).not.toHaveBeenCalled();
+      },
+    );
+
     it("Should not call writeTags when the tag list is empty for nextMode", async () => {
+      const invalidateTags = vi.fn();
+      invalidateCdnHandler.invalidateTags = invalidateTags;
       tagCache.mode = "nextMode";
       await cache.revalidateTag([]);
 
       expect(tagCache.writeTags).not.toHaveBeenCalled();
       expect(invalidateCdnHandler.invalidatePaths).not.toHaveBeenCalled();
+      expect(invalidateTags).not.toHaveBeenCalled();
+    });
+
+    it("Should invalidate the pathname of scoped cache keys for nextMode", async () => {
+      const hash = "a".repeat(64);
+      tagCache.mode = "nextMode";
+      tagCache.getPathsByTags = vi
+        .fn()
+        .mockResolvedValueOnce([`/route-cache/PAGES/${hash}/$/en/isr`]);
+      await cache.revalidateTag("tag");
+
+      expect(invalidateCdnHandler.invalidatePaths).toHaveBeenCalledWith([
+        {
+          initialPath: "/en/isr",
+          rawPath: "/en/isr",
+          resolvedRoutes: [{ type: "app", route: "/en/isr" }],
+        },
+      ]);
     });
 
     it("Should call writeTags and invalidateCdnHandler.invalidatePaths for nextMode that supports getPathsByTags", async () => {

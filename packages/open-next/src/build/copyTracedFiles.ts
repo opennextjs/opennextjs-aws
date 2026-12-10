@@ -16,6 +16,7 @@ import {
 import path from "node:path";
 
 import {
+  loadAppPathRoutesManifest,
   loadAppPathsManifest,
   loadBuildId,
   loadConfig,
@@ -23,6 +24,7 @@ import {
   loadMiddlewareManifest,
   loadPagesManifest,
   loadPrerenderManifest,
+  loadRoutesManifest,
 } from "config/util.js";
 import { getCrossPlatformPathRegex } from "utils/regex.js";
 import logger from "../logger.js";
@@ -107,8 +109,10 @@ export function getManifests(nextDir: string) {
     prerenderManifest: loadPrerenderManifest(nextDir),
     pagesManifest: loadPagesManifest(nextDir),
     appPathsManifest: loadAppPathsManifest(nextDir),
+    appPathRoutesManifest: loadAppPathRoutesManifest(nextDir),
     middlewareManifest: loadMiddlewareManifest(nextDir),
     functionsConfigManifest: loadFunctionsConfigManifest(nextDir),
+    routesManifest: loadRoutesManifest(nextDir),
   };
 }
 
@@ -447,12 +451,12 @@ File ${serverPath} does not exist
 
   // Copy .next/static/css from standalone to output dir
   // needed for optimizeCss feature to work
-  if (config.experimental.optimizeCss) {
-    cpSync(
-      path.join(standaloneNextDir, "static", "css"),
-      path.join(outputNextDir, "static", "css"),
-      { recursive: true },
-    );
+  // The directory is not emitted when all the css is inlined
+  const standaloneCssDir = path.join(standaloneNextDir, "static", "css");
+  if (config.experimental.optimizeCss && existsSync(standaloneCssDir)) {
+    cpSync(standaloneCssDir, path.join(outputNextDir, "static", "css"), {
+      recursive: true,
+    });
   }
 
   logger.debug("copyTracedFiles:", Date.now() - tsStart, "ms");

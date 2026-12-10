@@ -2,7 +2,12 @@ import crypto from "node:crypto";
 import type { OutgoingHttpHeaders } from "node:http";
 import { parse as parseQs, stringify as stringifyQs } from "node:querystring";
 
-import { BuildId, HtmlPages, NextConfig } from "config/index.js";
+import {
+  BuildId,
+  HtmlPages,
+  NextConfig,
+  PrerenderManifest,
+} from "config/index.js";
 import type { IncomingMessage } from "http/index.js";
 import { OpenNextNodeResponse } from "http/openNextResponse.js";
 import { getQueryFromIterator, parseHeaders } from "http/util.js";
@@ -25,10 +30,32 @@ import {
   ISR_HEADER,
   NEXTJS_CACHE_HEADER,
   NO_STORE_CACHE_CONTROL,
+  OPEN_NEXT_REVALIDATED_HEADER,
+  PRERENDER_REVALIDATE_HEADER,
   fixCacheControlForError,
 } from "../../utils/cacheHeaders.js";
 import { localizePath } from "./i18n/index.js";
 import { generateMessageGroupId } from "./queue.js";
+
+/**
+ * Whether the request is an ISR revalidation sent by OpenNext.
+ *
+ * `x-isr: 1` can be sent by any client, so the request must also send the preview mode id
+ * (only known at build time) in `x-prerender-revalidate`.
+ *
+ * @param headers The headers of the request
+ * @returns `true` for an ISR revalidation
+ */
+export function isISRRevalidationRequest(
+  headers: Record<string, string | undefined>,
+) {
+  const previewModeId = PrerenderManifest?.preview?.previewModeId;
+  return (
+    headers[ISR_HEADER] === "1" &&
+    !!previewModeId &&
+    headers[PRERENDER_REVALIDATE_HEADER] === previewModeId
+  );
+}
 
 /**
  *
@@ -51,15 +78,21 @@ export function isExternal(url?: string, host?: string) {
   return true;
 }
 
+/**
+ * Parses a raw query string into decoded scalar or repeated values.
+ *
+ * The result has the same shape the converters produce from `URLSearchParams`
+ * and follows Next.js's decoded query representation.
+ * https://github.com/vercel/next.js/blob/3439bde/packages/next/src/shared/lib/router/utils/querystring.ts#L34-L48
+ *
+ * @param query The query string without a leading question mark
+ * @returns The decoded scalar and repeated query values
+ *
+ * @__PURE__
+ */
 export function convertFromQueryString(query: string) {
   if (query === "") return {};
-  const queryParts = query.split("&");
-  return getQueryFromIterator(
-    queryParts.map((p) => {
-      const [key, value] = p.split("=");
-      return [key, value] as const;
-    }),
-  );
+  return getQueryFromIterator(new URLSearchParams(query).entries());
 }
 
 /**
@@ -67,29 +100,36 @@ export function convertFromQueryString(query: string) {
  *
  * The URL is a route destination, i.e. a `path-to-regexp` pattern rather than a
  * well formed URL, so it can not be parsed with `new URL()` which would percent
- * encode some of the pattern characters.
+ * encode some of the pattern characters. Like Next.js, the fragment is kept
+ * separate from the query while destination parameters are interpolated.
+ * https://github.com/vercel/next.js/blob/3439bde/packages/next/src/shared/lib/router/utils/prepare-destination.ts#L221-L299
  *
  * @param url The URL to split
  * @param isExternal Whether the URL points to an external host
- * @returns The protocol, hostname, pathname and query string of the URL
+ * @returns The protocol, hostname, pathname, query string and fragment
  * @throws When `isExternal` is true and the URL is not an absolute HTTP(S) URL
  *
  * @__PURE__
  */
 export function getUrlParts(url: string, isExternal: boolean) {
+  const hashIndex = url.indexOf("#");
+  const hash = hashIndex === -1 ? "" : url.slice(hashIndex);
+  const urlWithoutHash = hashIndex === -1 ? url : url.slice(0, hashIndex);
+
   if (!isExternal) {
     const regex = /\/([^?]*)\??(.*)/;
-    const match = url.match(regex);
+    const match = urlWithoutHash.match(regex);
     return {
       hostname: "",
-      pathname: url.startsWith("/") ? `/${match?.[1] ?? ""}` : "",
+      pathname: urlWithoutHash.startsWith("/") ? `/${match?.[1] ?? ""}` : "",
       protocol: "",
       queryString: match?.[2] ?? "",
+      hash,
     };
   }
 
   const regex = /^(https?:)\/\/?([^\/\s?]+)(\/[^?]*)?(\?.*)?/;
-  const match = url.match(regex);
+  const match = urlWithoutHash.match(regex);
   if (!match) {
     throw new Error(`Invalid external URL: ${url}`);
   }
@@ -98,6 +138,7 @@ export function getUrlParts(url: string, isExternal: boolean) {
     hostname: match[2],
     pathname: match[3] ?? "",
     queryString: match[4]?.slice(1) ?? "",
+    hash,
   };
 }
 
@@ -115,6 +156,25 @@ export function constructNextUrl(baseUrl: string, path: string) {
   const nextBasePath = NextConfig.basePath ?? "";
   const url = new URL(`${nextBasePath}${path}`, baseUrl);
   return url.href;
+}
+
+/**
+ * Returns the path without the basePath.
+ *
+ * A path outside of the basePath is returned as it is.
+ *
+ * @param path The path, with the basePath
+ * @returns The path without the basePath, `/` for the basePath itself
+ */
+export function removeBasePath(path: string): string {
+  const basePath = NextConfig.basePath;
+  if (!basePath) {
+    return path;
+  }
+  if (path === basePath) {
+    return "/";
+  }
+  return path.startsWith(`${basePath}/`) ? path.slice(basePath.length) : path;
 }
 
 /**
@@ -153,20 +213,22 @@ export function convertRes(res: OpenNextNodeResponse): InternalResult {
  * Make sure that multi-value query parameters are transformed to
  * ?key=value1&key=value2&... so that Next converts those parameters
  * to an array when reading the query parameters
- * query should be properly encoded before using this function
+ * Keys and values are expected decoded (as produced by the converters) and are
+ * percent-encoded here, so a value such as "h&m" survives as "h%26m"
  * @__PURE__
  */
 export function convertToQueryString(query: Record<string, string | string[]>) {
-  const queryStrings: string[] = [];
+  const searchParams = new URLSearchParams();
   Object.entries(query).forEach(([key, value]) => {
     if (Array.isArray(value)) {
-      value.forEach((entry) => queryStrings.push(`${key}=${entry}`));
+      value.forEach((entry) => searchParams.append(key, entry));
     } else {
-      queryStrings.push(`${key}=${value}`);
+      searchParams.append(key, value);
     }
   });
 
-  return queryStrings.length > 0 ? `?${queryStrings.join("&")}` : "";
+  const queryString = searchParams.toString();
+  return queryString ? `?${queryString}` : "";
 }
 
 /**
@@ -316,7 +378,34 @@ export function addOpenNextHeader(headers: OutgoingHttpHeaders) {
 }
 
 /**
+ * Sets `x-opennext-revalidated: 1` on the response to an ISR revalidation request.
  *
+ * The header tells the revalidation function that the server accepted the preview mode id (both
+ * come from the same build), so Next.js handled the request as an on-demand revalidation.
+ * It does not tell that the regenerated page was stored: cache write errors are only logged.
+ *
+ * @param headers The response headers, mutated in place
+ */
+export function addRevalidatedHeader(headers: OutgoingHttpHeaders) {
+  if (globalThis.__openNextAls?.getStore()?.isISRRevalidation) {
+    headers[OPEN_NEXT_REVALIDATED_HEADER] = "1";
+  }
+}
+
+/**
+ * Queues the background revalidation of a page served from a stale cache entry.
+ *
+ * `patchBackgroundRevalidation` records in the request store whether Next.js served a stale
+ * entry. It is needed for a resumed PPR page: Next.js does not set `x-nextjs-cache` on a response
+ * with a postponed part. `x-nextjs-cache: STALE` is still checked in case the patch did not apply.
+ *
+ * Nothing is queued while handling a revalidation request, so revalidations can not loop.
+ * Errors from the queue are logged and not thrown.
+ *
+ * @param host The host of the request
+ * @param rawPath The path of the request
+ * @param headers The headers of the response
+ * @param req The request, used to revalidate the rewritten URL
  * @__PURE__
  */
 export async function revalidateIfRequired(
@@ -325,7 +414,12 @@ export async function revalidateIfRequired(
   headers: OutgoingHttpHeaders,
   req?: IncomingMessage,
 ) {
-  if (headers[NEXTJS_CACHE_HEADER] === "STALE") {
+  const store = globalThis.__openNextAls.getStore();
+  // A revalidation must not queue another one
+  if (store?.isISRRevalidation) {
+    return;
+  }
+  if (store?.isStale === true || headers[NEXTJS_CACHE_HEADER] === "STALE") {
     // If the URL is rewritten, revalidation needs to be done on the rewritten URL.
     // - Link to Next.js doc: https://nextjs.org/docs/pages/building-your-application/data-fetching/incremental-static-regeneration#on-demand-revalidation
     // - Link to NextInternalRequestMeta: https://github.com/vercel/next.js/blob/57ab2818b93627e91c937a130fb56a36c41629c3/packages/next/src/server/request-meta.ts#L11
@@ -343,24 +437,28 @@ export async function revalidateIfRequired(
         : internalMeta?._nextRewroteUrl
       : rawPath;
 
-    // We need to pass etag to the revalidation queue to try to bypass the default 5 min deduplication window.
+    // Include the entry's `lastModified` and `etag` in `MessageDeduplicationId` so that
+    // concurrent requests to the same stale entry deduplicate, while a regenerated entry gets a
+    // new id and is not dropped by SQS FIFO's 5-minute deduplication window.
     // https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/using-messagededuplicationid-property.html
-    // If you need to have a revalidation happen more frequently than 5 minutes,
-    // your page will need to have a different etag to bypass the deduplication window.
-    // If data has the same etag during these 5 min dedup window, it will be deduplicated and not revalidated.
     try {
       const hash = (str: string) =>
         crypto.createHash("md5").update(str).digest("hex");
 
-      const lastModified =
-        globalThis.__openNextAls.getStore()?.lastModified ?? 0;
+      const lastModified = store?.lastModified ?? 0;
 
-      // For some weird cases, lastModified is not set, haven't been able to figure out yet why
-      // For those cases we add the etag to the deduplication id, it might help
+      // For some weird cases, lastModified is not set, haven't been able to figure out yet why.
+      // For those cases we also include the etag in the deduplication id.
       const eTag = `${headers.etag ?? headers.ETag ?? ""}`;
 
       await globalThis.queue.send({
-        MessageBody: { host, url: revalidateUrl, eTag, lastModified },
+        MessageBody: {
+          host,
+          url: revalidateUrl,
+          eTag,
+          // The time of the entry, so that the queue can skip it when it was revalidated since
+          lastModified,
+        },
         MessageDeduplicationId: hash(`${rawPath}-${lastModified}-${eTag}`),
         MessageGroupId: generateMessageGroupId(rawPath),
       });
@@ -432,6 +530,7 @@ export function createServerResponse(
       fixCacheHeaderForHtmlPages(internalEvent, _headers);
       fixSWRCacheHeader(_headers);
       addOpenNextHeader(_headers);
+      addRevalidatedHeader(_headers);
       fixISRHeaders(_headers);
     },
     async (_headers) => {
@@ -455,8 +554,10 @@ export async function invalidateCDNOnRequest(
 ) {
   const { internalEvent, resolvedRoutes, initialURL } = params;
   const initialPath = new URL(initialURL).pathname;
-  const isIsrRevalidation = internalEvent.headers[ISR_HEADER] === "1";
-  if (!isIsrRevalidation && headers[NEXTJS_CACHE_HEADER] === "REVALIDATED") {
+  if (
+    !isISRRevalidationRequest(internalEvent.headers) &&
+    headers[NEXTJS_CACHE_HEADER] === "REVALIDATED"
+  ) {
     await globalThis.cdnInvalidationHandler.invalidatePaths([
       {
         initialPath,

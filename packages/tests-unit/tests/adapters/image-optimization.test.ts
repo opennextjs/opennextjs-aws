@@ -6,11 +6,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mockFetchExternalImage = vi.fn();
 const mockFetchInternalImage = vi.fn();
 const mockImageOptimizer = vi.fn();
+const mockGetImageOptimizerTransformOptions = vi.fn();
 
 vi.mock("next/dist/server/image-optimizer", () => ({
   fetchExternalImage: (...args: unknown[]) => mockFetchExternalImage(...args),
   fetchInternalImage: (...args: unknown[]) => mockFetchInternalImage(...args),
   imageOptimizer: (...args: unknown[]) => mockImageOptimizer(...args),
+  getImageOptimizerTransformOptions: (...args: unknown[]) =>
+    mockGetImageOptimizerTransformOptions(...args),
 }));
 
 vi.mock("@opennextjs/aws/adapters/logger.js", () => ({
@@ -257,6 +260,33 @@ describe("optimizeImage (replacement)", () => {
       );
     });
 
+    it("uses the old signature for v16.4.5", async () => {
+      globalThis.nextVersion = "16.4.5";
+      await callOptimizeImage({ isAbsolute: false });
+      expect(mockFetchInternalImage).toHaveBeenCalledWith(
+        HREF,
+        { headers: { "x-custom": "value" } },
+        {},
+        50_000_000,
+        handleRequest,
+      );
+    });
+
+    it("passes the images config for v16.5.0+", async () => {
+      globalThis.nextVersion = "16.5.0";
+      await callOptimizeImage({
+        isAbsolute: false,
+        maximumResponseBody: 1_234,
+      });
+      expect(mockFetchInternalImage).toHaveBeenCalledWith(
+        HREF,
+        { headers: { "x-custom": "value" } },
+        {},
+        handleRequest,
+        { maximumResponseBody: 1_234 },
+      );
+    });
+
     // The private IP guard is an upstream-fetch concern only, so the flag must
     // never reach the internal path.
     it("ignores images.dangerouslyAllowLocalIP", async () => {
@@ -285,14 +315,31 @@ describe("optimizeImage (replacement)", () => {
     it("is called with the upstream result and returns its value", async () => {
       globalThis.nextVersion = "16.2.5";
       const result = await callOptimizeImage({ isAbsolute: true });
+      expect(mockGetImageOptimizerTransformOptions).not.toHaveBeenCalled();
       expect(mockImageOptimizer).toHaveBeenCalledTimes(1);
       expect(mockImageOptimizer).toHaveBeenCalledWith(
         UPSTREAM,
         { isAbsolute: true, href: HREF },
-        expect.any(Object),
+        { images: {} },
         false,
       );
       expect(result).toBe(OPTIMIZED);
+    });
+
+    it("is called with the transform options for v16.5.0+", async () => {
+      globalThis.nextVersion = "16.5.0";
+      const transformOptions = { minimumCacheTTL: 60 };
+      mockGetImageOptimizerTransformOptions.mockReturnValue(transformOptions);
+      await callOptimizeImage({ isAbsolute: true });
+      expect(mockGetImageOptimizerTransformOptions).toHaveBeenCalledWith({
+        images: {},
+      });
+      expect(mockImageOptimizer).toHaveBeenCalledWith(
+        UPSTREAM,
+        { isAbsolute: true, href: HREF },
+        transformOptions,
+        false,
+      );
     });
   });
 });

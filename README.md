@@ -106,12 +106,13 @@ You can run unit tests with
 pnpm test
 ```
 
-You can tun e2e locally with:
+You can run e2e locally with:
 
 ```bash
-pnpm -r openbuild:local
-pnpm -r openbuild:local:start
+pnpm openbuild:local:start
 ```
+
+It builds `@opennextjs/aws`, builds the example apps with it, and starts them.
 
 And in a different shell:
 

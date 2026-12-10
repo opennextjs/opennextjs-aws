@@ -135,10 +135,13 @@ export class OpenNextCdkReferenceImplementation extends Construct {
     super(scope, id);
     this.customEnvironment = props.environment ?? {};
     this.openNextBasePath = path.join(process.cwd(), props.path);
-    execSync("npm run openbuild", {
-      cwd: path.join(process.cwd(), props.path),
-      stdio: "inherit",
-    });
+    // `E2E_PREBUILT` is set when the apps are built ahead of time (e.g. in parallel on CI)
+    if (!process.env.E2E_PREBUILT) {
+      execSync("npm run openbuild", {
+        cwd: path.join(process.cwd(), props.path),
+        stdio: "inherit",
+      });
+    }
 
     this.openNextOutput = JSON.parse(
       readFileSync(
@@ -216,10 +219,15 @@ export class OpenNextCdkReferenceImplementation extends Construct {
             action: "invoke",
             parameters: {
               FunctionName: insertFn.functionName,
+              // Changes on every deploy so that the resource is updated (and the tags inserted) on every deploy.
+              // The function ignores the payload.
+              Payload: JSON.stringify({ deployedAt: Date.now() }),
             },
-            physicalResourceId: PhysicalResourceId.of(Date.now().toString()),
+            // A stable id updates the resource in place instead of replacing (and deleting) it
+            physicalResourceId: PhysicalResourceId.of("revalidation-init"),
           },
-
+          // Use the SDK of the Lambda runtime, installing the latest one at runtime takes a while
+          installLatestAwsSdk: false,
           policy: AwsCustomResourcePolicy.fromStatements([
             new PolicyStatement({
               actions: ["lambda:InvokeFunction"],
@@ -247,6 +255,8 @@ export class OpenNextCdkReferenceImplementation extends Construct {
         destinationBucket: this.bucket,
         destinationKeyPrefix: copy.to,
         prune: false,
+        // The upload is CPU bound and the CPU scales with the memory (128 MiB by default)
+        memoryLimit: 1024,
       });
     }
     const origins = {
@@ -440,7 +450,8 @@ export class OpenNextCdkReferenceImplementation extends Construct {
         version: Date.now().toString(16) + Math.random().toString(16).slice(2),
         distributionId: this.distribution.distributionId,
         paths: ["/*"],
-        wait: true,
+        // `E2E_NO_INVALIDATION_WAIT` is set when the invalidation is awaited outside of the deploy (e.g. on CI)
+        wait: !process.env.E2E_NO_INVALIDATION_WAIT,
       },
     });
     resource.node.addDependency(policy);
@@ -454,6 +465,7 @@ export class OpenNextCdkReferenceImplementation extends Construct {
         "rsc",
         "next-router-prefetch",
         "next-router-state-tree",
+        "next-router-segment-prefetch",
         "next-url",
         "x-prerender-revalidate",
       ),

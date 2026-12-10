@@ -1,8 +1,10 @@
 /* eslint-disable sonarjs/no-duplicate-string */
+import crypto from "node:crypto";
 import * as config from "@opennextjs/aws/adapters/config/index.js";
 import { NextConfig } from "@opennextjs/aws/adapters/config/index.js";
 import {
   addOpenNextHeader,
+  addRevalidatedHeader,
   constructNextUrl,
   convertBodyToReadableStream,
   convertFromQueryString,
@@ -17,6 +19,7 @@ import {
   getUrlParts,
   invalidateCDNOnRequest,
   isExternal,
+  isISRRevalidationRequest,
   normalizeLocationHeader,
   revalidateIfRequired,
   unescapeRegex,
@@ -29,6 +32,11 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
     basePath: "",
   },
   HtmlPages: [],
+  PrerenderManifest: {
+    preview: {
+      previewModeId: "preview-id",
+    },
+  },
 }));
 
 declare global {
@@ -107,13 +115,47 @@ describe("isExternal", () => {
   });
 });
 
+describe("isISRRevalidationRequest", () => {
+  it("is true with x-isr and the preview mode id", () => {
+    expect(
+      isISRRevalidationRequest({
+        "x-isr": "1",
+        "x-prerender-revalidate": "preview-id",
+      }),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["no header", {}],
+    ["x-isr alone", { "x-isr": "1" }],
+    [
+      "a wrong preview mode id",
+      { "x-isr": "1", "x-prerender-revalidate": "wrong" },
+    ],
+    ["the preview mode id alone", { "x-prerender-revalidate": "preview-id" }],
+  ])("is false with %s", (_, headers: Record<string, string>) => {
+    expect(isISRRevalidationRequest(headers)).toBe(false);
+  });
+
+  it("is false when the preview mode id is unknown", () => {
+    const preview = config.PrerenderManifest!.preview;
+    // @ts-expect-error - a build without a preview mode id
+    config.PrerenderManifest!.preview = undefined;
+    try {
+      expect(isISRRevalidationRequest({ "x-isr": "1" })).toBe(false);
+    } finally {
+      config.PrerenderManifest!.preview = preview;
+    }
+  });
+});
+
 describe("convertFromQueryString", () => {
   it("converts empty string to empty object", () => {
     expect(convertFromQueryString("")).toEqual({});
   });
 
   it("converts query string with no value", () => {
-    expect(convertFromQueryString("search")).toEqual({ search: undefined });
+    expect(convertFromQueryString("search")).toEqual({ search: "" });
   });
 
   it("converts query string with a value", () => {
@@ -132,12 +174,52 @@ describe("convertFromQueryString", () => {
       search: ["value", "other"],
     });
   });
+
+  // Route matching receives the final repeated value, including bare values.
+  // https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/shared/lib/router/utils/prepare-destination.ts#L95-L100
+  it("normalizes a bare repeated value to an empty string", () => {
+    expect(convertFromQueryString("search=value&search")).toEqual({
+      search: ["value", ""],
+    });
+  });
+
+  it("decodes keys and values", () => {
+    expect(
+      convertFromQueryString(
+        "brand=h%26m&q=hello+world&plus=%2B&na%20me=a%3Db&utf8=caf%C3%A9",
+      ),
+    ).toEqual({
+      brand: "h&m",
+      q: "hello world",
+      plus: "+",
+      "na me": "a=b",
+      utf8: "caf\u00e9",
+    });
+  });
+
+  it("preserves equals signs in values", () => {
+    expect(convertFromQueryString("search=a=b=c")).toEqual({
+      search: "a=b=c",
+    });
+  });
+
+  // Match Next.js's URLSearchParams-based query conversion for malformed input.
+  // https://github.com/vercel/next.js/blob/3439bde/packages/next/src/shared/lib/router/utils/querystring.ts#L34-L48
+  it("decodes valid escapes alongside malformed percent-encoding", () => {
+    expect(convertFromQueryString("q=hello%20world%&invalid=%E0%A4%A")).toEqual(
+      {
+        q: "hello world%",
+        invalid: "\uFFFD%A",
+      },
+    );
+  });
 });
 
 describe("getUrlParts", () => {
   describe("relative", () => {
     it("returns url parts for empty string", () => {
       expect(getUrlParts("", false)).toEqual({
+        hash: "",
         hostname: "",
         pathname: "",
         protocol: "",
@@ -147,6 +229,7 @@ describe("getUrlParts", () => {
 
     it("returns url parts for /", () => {
       expect(getUrlParts("/", false)).toEqual({
+        hash: "",
         hostname: "",
         pathname: "/",
         protocol: "",
@@ -156,6 +239,7 @@ describe("getUrlParts", () => {
 
     it("returns url parts", () => {
       expect(getUrlParts("/relative", false)).toEqual({
+        hash: "",
         hostname: "",
         pathname: "/relative",
         protocol: "",
@@ -165,6 +249,7 @@ describe("getUrlParts", () => {
 
     it("returns url parts with query string", () => {
       expect(getUrlParts("/relative/path?query=1", false)).toEqual({
+        hash: "",
         hostname: "",
         pathname: "/relative/path",
         protocol: "",
@@ -175,6 +260,7 @@ describe("getUrlParts", () => {
     // For reference https://github.com/opennextjs/opennextjs-aws/issues/1217
     it("returns url parts for / with a query string", () => {
       expect(getUrlParts("/?ref=promo", false)).toEqual({
+        hash: "",
         hostname: "",
         pathname: "/",
         protocol: "",
@@ -184,6 +270,7 @@ describe("getUrlParts", () => {
 
     it("returns url parts for an empty query string", () => {
       expect(getUrlParts("/relative?", false)).toEqual({
+        hash: "",
         hostname: "",
         pathname: "/relative",
         protocol: "",
@@ -203,6 +290,7 @@ describe("getUrlParts", () => {
 
     it("returns url parts for /", () => {
       expect(getUrlParts("http://localhost/", true)).toEqual({
+        hash: "",
         hostname: "localhost",
         pathname: "/",
         protocol: "http:",
@@ -213,6 +301,7 @@ describe("getUrlParts", () => {
     // For reference https://github.com/opennextjs/opennextjs-aws/issues/591
     it("returns url parts for / without trailing slash", () => {
       expect(getUrlParts("http://localhost", true)).toEqual({
+        hash: "",
         hostname: "localhost",
         pathname: "",
         protocol: "http:",
@@ -222,6 +311,7 @@ describe("getUrlParts", () => {
 
     it("returns url parts", () => {
       expect(getUrlParts("https://localhost/relative", true)).toEqual({
+        hash: "",
         hostname: "localhost",
         pathname: "/relative",
         protocol: "https:",
@@ -233,6 +323,7 @@ describe("getUrlParts", () => {
       expect(
         getUrlParts("http://localhost:3000/relative/path?query=1", true),
       ).toEqual({
+        hash: "",
         hostname: "localhost:3000",
         pathname: "/relative/path",
         protocol: "http:",
@@ -243,6 +334,7 @@ describe("getUrlParts", () => {
     // For reference https://github.com/opennextjs/opennextjs-aws/issues/1217
     it("returns url parts with a query string but no path", () => {
       expect(getUrlParts("https://localhost?query=1", true)).toEqual({
+        hash: "",
         hostname: "localhost",
         pathname: "",
         protocol: "https:",
@@ -252,6 +344,7 @@ describe("getUrlParts", () => {
 
     it("returns url parts for / with a query string", () => {
       expect(getUrlParts("https://localhost/?query=1", true)).toEqual({
+        hash: "",
         hostname: "localhost",
         pathname: "/",
         protocol: "https:",
@@ -367,14 +460,23 @@ describe("convertToQueryString", () => {
     );
   });
 
-  it("should respect existing query encoding", () => {
+  it("encodes decoded values", () => {
     const query = {
-      key: ["value%201", "value2+something+else"],
-      another: "value3",
+      key: ["value 1", "value2+something"],
+      another: "a=b&c",
     };
     expect(convertToQueryString(query)).toBe(
-      "?key=value%201&key=value2+something+else&another=value3",
+      "?key=value+1&key=value2%2Bsomething&another=a%3Db%26c",
     );
+  });
+
+  it("round-trips a query parsed by convertToQuery", () => {
+    const querystring = "brand=h%26m&name=by%252Eclara&q=a+b%3Dc&tag=x&tag=y";
+    const roundTripped = convertToQueryString(convertToQuery(querystring));
+    expect(convertToQuery(roundTripped.slice(1))).toEqual(
+      convertToQuery(querystring),
+    );
+    expect(new URLSearchParams(roundTripped).get("brand")).toBe("h&m");
   });
 });
 
@@ -684,6 +786,28 @@ describe("fixSWRCacheHeader", () => {
   });
 });
 
+describe("addRevalidatedHeader", () => {
+  it.each([
+    [true, { "x-opennext-revalidated": "1" }],
+    [false, {}],
+    [undefined, {}],
+  ])("with isISRRevalidation %s", (isISRRevalidation, expected) => {
+    globalThis.__openNextAls = {
+      getStore: () => ({ isISRRevalidation }),
+    };
+    const headers = {};
+    addRevalidatedHeader(headers);
+    expect(headers).toEqual(expected);
+  });
+
+  it("adds nothing outside of a request", () => {
+    globalThis.__openNextAls = { getStore: () => undefined };
+    const headers = {};
+    addRevalidatedHeader(headers);
+    expect(headers).toEqual({});
+  });
+});
+
 describe("addOpenNextHeader", () => {
   beforeEach(() => {
     delete config.NextConfig.poweredByHeader;
@@ -770,6 +894,81 @@ describe("revalidateIfRequired", () => {
       MessageGroupId: expect.any(String),
     });
   });
+
+  it("should dedupe on the path, the time of the entry and the etag", async () => {
+    sendMock.mockClear();
+    globalThis.__openNextAls.getStore.mockReturnValue({
+      lastModified: 1000,
+      isStale: true,
+    });
+    await revalidateIfRequired("localhost", "/path", { etag: "etag" });
+
+    const [[message]] = sendMock.mock.calls;
+    expect(message.MessageBody.lastModified).toBe(1000);
+    expect(message.MessageDeduplicationId).toBe(
+      crypto.createHash("md5").update("/path-1000-etag").digest("hex"),
+    );
+  });
+
+  it("should send to queue when Next.js served a stale entry", async () => {
+    // Next.js does not set x-nextjs-cache on a response with a postponed part
+    const headers: Record<string, string> = {
+      "x-nextjs-postponed": "1",
+    };
+    sendMock.mockClear();
+    globalThis.__openNextAls.getStore.mockReturnValue({
+      lastModified: 1000,
+      isStale: true,
+    });
+    await revalidateIfRequired("localhost", "/path", headers);
+
+    expect(sendMock).toHaveBeenCalledWith({
+      MessageBody: {
+        host: "localhost",
+        url: "/path",
+        eTag: expect.any(String),
+        lastModified: 1000,
+      },
+      MessageDeduplicationId: expect.any(String),
+      MessageGroupId: expect.any(String),
+    });
+  });
+
+  it.each([
+    { name: "a fresh entry", store: { lastModified: 1000, isStale: false } },
+    // i.e. an expired entry, rendered again by Next.js
+    { name: "no entry", store: { lastModified: 1000 } },
+  ])(
+    "should not send to queue when Next.js served $name",
+    async ({ store }) => {
+      const headers: Record<string, string> = {
+        "x-nextjs-postponed": "1",
+      };
+      sendMock.mockClear();
+      globalThis.__openNextAls.getStore.mockReturnValue(store);
+      await revalidateIfRequired("localhost", "/path", headers);
+
+      expect(sendMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { name: "x-nextjs-cache: STALE", headers: { "x-nextjs-cache": "STALE" } },
+    // Next.js served a stale entry without reporting it in x-nextjs-cache
+    { name: "a postponed response", headers: { "x-nextjs-postponed": "1" } },
+  ])(
+    "should not send to queue while handling a revalidation with $name",
+    async ({ headers }) => {
+      sendMock.mockClear();
+      globalThis.__openNextAls.getStore.mockReturnValue({
+        isISRRevalidation: true,
+        isStale: true,
+      });
+      await revalidateIfRequired("localhost", "/path", headers);
+
+      expect(sendMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("should not throw when send fails", async () => {
     const headers: Record<string, string> = {
@@ -893,6 +1092,7 @@ describe("invalidateCDNOnRequest", () => {
           rawPath: "/path",
           headers: {
             "x-isr": "1",
+            "x-prerender-revalidate": "preview-id",
           },
         },
         initialURL: "http://localhost/path",

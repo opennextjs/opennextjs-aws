@@ -9,8 +9,11 @@ import type { TransformCallback, Writable } from "node:stream";
 import { Transform } from "node:stream";
 
 import type { StreamCreator } from "types/open-next";
-import { debug } from "../adapters/logger";
-import { fixCacheControlForError } from "../utils/cacheHeaders";
+import { debug, error as logError } from "../adapters/logger";
+import {
+  NEXTJS_CACHE_HEADER,
+  fixCacheControlForError,
+} from "../utils/cacheHeaders";
 import { parseHeaders, parseSetCookieHeader } from "./util";
 
 const SET_COOKIE_HEADER = "set-cookie";
@@ -109,8 +112,27 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
       : this.writableFinished;
   }
 
+  /**
+   * Sets a response header, replacing any existing value.
+   *
+   * `x-nextjs-cache` is the exception: the first value set is kept. It is the cache status of
+   * the requested page, which a nested render on the same response must not replace (i.e. the
+   * custom `/404` page with `getStaticProps` rendered for a cached `notFound` entry sets its own
+   * status). OpenNext uses it to decide whether the requested page is revalidated.
+   *
+   * @param name Header name
+   * @param value Header value or values
+   * @return This response instance
+   */
   setHeader(name: string, value: string | string[]): this {
+    // The response destroyed with an error is final (see `_destroy`)
+    if (this.errored) {
+      return this;
+    }
     const key = name.toLowerCase();
+    if (key === NEXTJS_CACHE_HEADER && this.headers[key] !== undefined) {
+      return this;
+    }
     if (key === SET_COOKIE_HEADER) {
       if (Array.isArray(value)) {
         this._cookies = value;
@@ -118,7 +140,7 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
         this._cookies = [value];
       }
     }
-    // We should always replace the header
+    // Replace any existing header value (except `x-nextjs-cache` above)
     // See https://nodejs.org/docs/latest-v18.x/api/http.html#responsesetheadername-value
     this.headers[key] = value;
 
@@ -126,6 +148,9 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
   }
 
   removeHeader(name: string): this {
+    if (this.errored) {
+      return this;
+    }
     const key = name.toLowerCase();
     if (key === SET_COOKIE_HEADER) {
       this._cookies = [];
@@ -232,6 +257,9 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
     statusMessage?: unknown,
     headers?: unknown,
   ): this {
+    if (this.errored) {
+      return this;
+    }
     let _headers = headers as
       | OutgoingHttpHeaders
       | OutgoingHttpHeader[]
@@ -351,6 +379,41 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
       this.push("SOMETHING");
     }
     callback();
+  }
+
+  /**
+   * Sends an empty 500 when destroyed with an error before the headers are sent.
+   *
+   * Next.js destroys the response when the body stream errors before its first chunk.
+   * The headers and cookies set so far are dropped as they belong to a response that was never sent.
+   *
+   * The error is handled by the 500, it is not emitted: an unhandled "error" event is an uncaught
+   * exception which makes AWS Lambda exit before the response is sent.
+   *
+   * @param error The error passed to `destroy()`, if any
+   * @param callback Called once the stream is destroyed
+   */
+  _destroy(error: Error | null, callback: (error?: Error | null) => void) {
+    if (this.headersSent || !error) {
+      super._destroy(error, callback);
+      return;
+    }
+    this.statusCode = 500;
+    this.headers = {};
+    this._cookies = [];
+    this.initialHeaders = undefined;
+    try {
+      this.flushHeaders();
+      // See `_flush`
+      this.responseStream?.end(
+        process.env.OPEN_NEXT_FORCE_NON_EMPTY_RESPONSE === "true"
+          ? "SOMETHING"
+          : undefined,
+      );
+    } catch (e) {
+      logError("Failed to send the response", e);
+    }
+    super._destroy(null, callback);
   }
 
   /**

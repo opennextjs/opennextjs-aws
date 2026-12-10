@@ -11,10 +11,26 @@ export const CACHE_CONTROL_HEADER = "cache-control";
 export const NEXTJS_CACHE_HEADER = "x-nextjs-cache";
 
 /**
+ * The name of the header Next.js sets on a response with a postponed (PPR) part.
+ */
+export const NEXT_POSTPONED_HEADER = "x-nextjs-postponed";
+
+/**
  * The name of the header OpenNext uses to report the cache status of a response
  * served by the cache interceptor.
  */
 export const OPEN_NEXT_CACHE_HEADER = "x-opennext-cache";
+
+/**
+ * The name of the header OpenNext sets on the response to an ISR revalidation request, i.e. one
+ * with `x-isr: 1` and the preview mode id (see `isISRRevalidationRequest`).
+ *
+ * The revalidation function requires it to accept a response with a postponed (PPR) part as a
+ * success: Next.js omits `x-nextjs-cache` on those responses, so without it a request that did not
+ * regenerate the page (e.g. with a wrong preview mode id) could not be told apart. Other queues
+ * (e.g. Cloudflare's) can check it the same way.
+ */
+export const OPEN_NEXT_REVALIDATED_HEADER = "x-opennext-revalidated";
 
 /**
  * The name of the header Next.js uses to store the tags of a cache entry.

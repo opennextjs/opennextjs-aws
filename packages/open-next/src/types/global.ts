@@ -62,13 +62,32 @@ interface OpenNextRequestContext {
   pendingPromiseRunner: DetachedPromiseRunner;
   isISRRevalidation?: boolean;
   mergeHeadersPriority?: "middleware" | "handler";
-  // Last modified time of the page (used in main functions, only available for ISR/SSG).
+  /**
+   * Last modified time of the cache entry (used in main functions, only available for ISR/SSG).
+   *
+   * Sent to the revalidation queue in `MessageBody.lastModified` and used to compute
+   * `MessageDeduplicationId`. Also used by `fixISRHeaders` to compute the remaining TTL of a hit.
+   */
   lastModified?: number;
+  /**
+   * Whether Next.js served a stale cache entry of the requested path, stale by tag or by time.
+   *
+   * Set by `patchBackgroundRevalidation` from the `isStale` verdict of the Next.js response cache,
+   * read by `revalidateIfRequired` to queue the revalidation.
+   */
+  isStale?: boolean;
   waitUntil?: WaitUntil;
   /** We use this to deduplicate write of the tags*/
   writtenTags: Set<string>;
   /** Per-request in-memory cache. Overrides can use this to store data scoped to the current request. */
   requestCache: RequestCache;
+  /**
+   * Host of the request (`x-forwarded-host` or `host` header).
+   *
+   * Used by `res.revalidate()` to revalidate pages served by another split function.
+   * Only available in main functions.
+   */
+  host?: string;
 }
 
 declare global {

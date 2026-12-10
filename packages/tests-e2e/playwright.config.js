@@ -1,6 +1,10 @@
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
+  // The deployed tests mostly wait on the network and on ISR timers so they can use more workers than CPUs
+  workers: process.env.E2E_WORKERS
+    ? Number(process.env.E2E_WORKERS)
+    : undefined,
   projects: [
     {
       name: "appRouter",
@@ -24,10 +28,11 @@ export default defineConfig({
       },
     },
     {
-      name: "experimental",
-      testMatch: ["tests/experimental/*.test.ts"],
+      name: "cacheComponents",
+      testMatch: ["tests/cacheComponents/*.test.ts"],
       use: {
-        baseURL: process.env.EXPERIMENTAL_APP_URL || "http://localhost:3004",
+        baseURL:
+          process.env.CACHE_COMPONENTS_APP_URL || "http://localhost:3004",
       },
     },
   ],
