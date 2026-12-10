@@ -93,7 +93,8 @@ export interface DangerousOptions {
   /**
    * Function to determine which headers or cookies takes precedence.
    * By default, the middleware headers and cookies will override the handler headers and cookies.
-   * This is executed for every request and after next config headers and middleware has executed.
+   * This is executed for every request and after next config headers and middleware has executed,
+   * including on cache-interception hits.
    */
   headersAndCookiesPriority?: (
     event: InternalEvent,

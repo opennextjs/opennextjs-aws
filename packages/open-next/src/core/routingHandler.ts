@@ -5,6 +5,7 @@ import {
   PrerenderManifest,
   RoutesManifest,
 } from "config/index";
+import { parseSetCookieHeader } from "http/util";
 import type { RewriteDefinition } from "types/next-types";
 import type {
   InternalEvent,
@@ -95,33 +96,28 @@ function applyResponseHeaders(
 ) {
   const isResult = isInternalResult(eventOrResult);
   const headers = eventOrResult.headers;
-  const resultHeaderKeys = isResult
-    ? new Set(Object.keys(headers).map((key) => key.toLowerCase()))
-    : undefined;
-  const currentKeys = isResult
-    ? new Map(Object.keys(headers).map((key) => [key.toLowerCase(), key]))
-    : undefined;
+  const resultHeaderKeys = isResult ? new Set(Object.keys(headers)) : undefined;
   const addHeaders = (source: RoutingResponseHeaders, keyPrefix: string) => {
     for (const [key, value] of Object.entries(source)) {
       if (!value) continue;
-      const formatted = Array.isArray(value) ? value.join(",") : value;
-      if (currentKeys && resultHeaderKeys) {
-        const lowerKey = key.toLowerCase();
-        if (
-          mergeHeadersPriority === "handler" &&
-          resultHeaderKeys.has(lowerKey)
-        ) {
-          continue;
-        }
-        const existingKey = currentKeys.get(lowerKey);
-        if (existingKey !== undefined && existingKey !== key) {
-          delete headers[existingKey];
-        }
-        headers[key] = formatted;
-        currentKeys.set(lowerKey, key);
-      } else {
-        headers[keyPrefix + key] = formatted;
+      if (isResult && key === "set-cookie") {
+        const incoming = parseSetCookieHeader(value);
+        if (incoming.length === 0) continue;
+        const existing = parseSetCookieHeader(headers[key]);
+        headers[key] =
+          mergeHeadersPriority === "handler"
+            ? [...incoming, ...existing]
+            : [...existing, ...incoming];
+        continue;
       }
+      if (
+        resultHeaderKeys &&
+        mergeHeadersPriority === "handler" &&
+        resultHeaderKeys.has(key)
+      ) {
+        continue;
+      }
+      headers[keyPrefix + key] = Array.isArray(value) ? value.join(",") : value;
     }
   };
   addHeaders(middlewareHeaders, isResult ? "" : MIDDLEWARE_HEADER_PREFIX);

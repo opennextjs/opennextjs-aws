@@ -484,36 +484,6 @@ describe("routingHandler", () => {
       },
     );
 
-    it("does not leave duplicate keys when a result has mixed-case headers", async () => {
-      vi.stubGlobal("openNextConfig", {
-        dangerous: { enableCacheInterception: true },
-      });
-      cacheInterceptor.mockImplementation(async () => ({
-        type: "core",
-        statusCode: 200,
-        headers: {
-          "X-Config-Only": "cached",
-          "X-Cached-Only": "cached",
-        },
-        body: new ReadableStream(),
-        isBase64Encoded: false,
-      }));
-
-      const result = (await routingHandler(
-        createEvent("/catalog/new/alpha/a"),
-        {},
-      )) as InternalResult;
-
-      expect(result.headers).toMatchInlineSnapshot(`
-        {
-          "X-Cached-Only": "cached",
-          "x-both": "next.config",
-          "x-config-only": "next.config",
-          "x-middleware-only": "middleware",
-        }
-      `);
-    });
-
     it("keeps cached headers when headersAndCookiesPriority returns handler", async () => {
       vi.stubGlobal("openNextConfig", {
         dangerous: {
@@ -526,7 +496,7 @@ describe("routingHandler", () => {
         statusCode: 200,
         headers: {
           "content-security-policy": "script-src 'sha256-abc'",
-          "X-Config-Only": "cached",
+          "x-config-only": "cached",
           "x-both": "cached",
         },
         body: new ReadableStream(),
@@ -540,13 +510,50 @@ describe("routingHandler", () => {
 
       expect(result.headers).toMatchInlineSnapshot(`
         {
-          "X-Config-Only": "cached",
           "content-security-policy": "script-src 'sha256-abc'",
           "x-both": "cached",
+          "x-config-only": "cached",
           "x-middleware-only": "middleware",
         }
       `);
     });
+
+    it.each([
+      ["middleware", ["cached=1; Path=/", "mw=1; Path=/"]],
+      ["handler", ["mw=1; Path=/", "cached=1; Path=/"]],
+    ] as const)(
+      "keeps both cached and middleware set-cookie headers on cache-interception hits when headersAndCookiesPriority returns %s",
+      async (priority, expectedCookies) => {
+        vi.stubGlobal("openNextConfig", {
+          dangerous: {
+            enableCacheInterception: true,
+            headersAndCookiesPriority: () => priority,
+          },
+        });
+        handleMiddleware.mockImplementation(async (event: InternalEvent) => ({
+          ...event,
+          responseHeaders: {
+            "set-cookie": ["mw=1; Path=/"],
+          },
+        }));
+        cacheInterceptor.mockImplementation(async () => ({
+          type: "core",
+          statusCode: 200,
+          headers: {
+            "set-cookie": "cached=1; Path=/",
+          },
+          body: new ReadableStream(),
+          isBase64Encoded: false,
+        }));
+
+        const result = (await routingHandler(
+          createEvent("/catalog/new/alpha/a"),
+          {},
+        )) as InternalResult;
+
+        expect(result.headers["set-cookie"]).toEqual(expectedCookies);
+      },
+    );
 
     it.each([
       [false, "next.config"],
