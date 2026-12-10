@@ -484,6 +484,107 @@ describe("routingHandler", () => {
       },
     );
 
+    it("does not leave duplicate keys when a result has mixed-case headers", async () => {
+      vi.stubGlobal("openNextConfig", {
+        dangerous: { enableCacheInterception: true },
+      });
+      cacheInterceptor.mockImplementation(async () => ({
+        type: "core",
+        statusCode: 200,
+        headers: {
+          "X-Config-Only": "cached",
+          "X-Cached-Only": "cached",
+        },
+        body: new ReadableStream(),
+        isBase64Encoded: false,
+      }));
+
+      const result = (await routingHandler(
+        createEvent("/catalog/new/alpha/a"),
+        {},
+      )) as InternalResult;
+
+      expect(result.headers).toMatchInlineSnapshot(`
+        {
+          "X-Cached-Only": "cached",
+          "x-both": "next.config",
+          "x-config-only": "next.config",
+          "x-middleware-only": "middleware",
+        }
+      `);
+    });
+
+    it("keeps cached headers when headersAndCookiesPriority returns handler", async () => {
+      vi.stubGlobal("openNextConfig", {
+        dangerous: {
+          enableCacheInterception: true,
+          headersAndCookiesPriority: () => "handler",
+        },
+      });
+      cacheInterceptor.mockImplementation(async () => ({
+        type: "core",
+        statusCode: 200,
+        headers: {
+          "content-security-policy": "script-src 'sha256-abc'",
+          "X-Config-Only": "cached",
+          "x-both": "cached",
+        },
+        body: new ReadableStream(),
+        isBase64Encoded: false,
+      }));
+
+      const result = (await routingHandler(
+        createEvent("/catalog/new/alpha/a"),
+        {},
+      )) as InternalResult;
+
+      expect(result.headers).toMatchInlineSnapshot(`
+        {
+          "X-Config-Only": "cached",
+          "content-security-policy": "script-src 'sha256-abc'",
+          "x-both": "cached",
+          "x-middleware-only": "middleware",
+        }
+      `);
+    });
+
+    it.each([
+      [false, "next.config"],
+      [true, "middleware"],
+    ])(
+      "keeps next.config vs middleware precedence for headers absent from the cached entry when headersAndCookiesPriority returns handler (middleware override: %s)",
+      async (override, expected) => {
+        vi.stubGlobal("openNextConfig", {
+          dangerous: {
+            enableCacheInterception: true,
+            headersAndCookiesPriority: () => "handler",
+            middlewareHeadersOverrideNextConfigHeaders: override,
+          },
+        });
+        cacheInterceptor.mockImplementation(async () => ({
+          type: "core",
+          statusCode: 200,
+          headers: {
+            "content-security-policy": "script-src 'sha256-abc'",
+          },
+          body: new ReadableStream(),
+          isBase64Encoded: false,
+        }));
+
+        const result = (await routingHandler(
+          createEvent("/catalog/new/alpha/a"),
+          {},
+        )) as InternalResult;
+
+        expect(result.headers).toEqual({
+          "content-security-policy": "script-src 'sha256-abc'",
+          "x-both": expected,
+          "x-config-only": "next.config",
+          "x-middleware-only": "middleware",
+        });
+      },
+    );
+
     it.each([
       [false, "next.config"],
       [true, "middleware"],

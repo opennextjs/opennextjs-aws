@@ -161,7 +161,7 @@ function getCachedResponseHeaders(
     ) {
       continue;
     }
-    result[key] = value;
+    result[lowerKey] = value;
   }
   return result;
 }
