@@ -11,21 +11,6 @@
       "dependsOn": ["^build"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
-    "app-router#build": {
-      "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"],
-      "env": ["E2E_RUN_ID"]
-    },
-    "pages-router#build": {
-      "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"],
-      "env": ["E2E_RUN_ID"]
-    },
-    "app-pages-router#build": {
-      "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"],
-      "env": ["E2E_RUN_ID"]
-    },
     "e2e:test": {
       "cache": false,
       "passThroughEnv": ["E2E_WORKERS"]
