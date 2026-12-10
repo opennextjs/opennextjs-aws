@@ -23,7 +23,7 @@ export const OPEN_NEXT_CACHE_HEADER = "x-opennext-cache";
 
 /**
  * The name of the header OpenNext sets on the response to an ISR revalidation request, i.e. one
- * that sent the preview mode id (see `isISRRevalidationRequest`).
+ * with `x-isr: 1` and the preview mode id (see `isISRRevalidationRequest`).
  *
  * The revalidation function requires it to accept a response with a postponed (PPR) part as a
  * success: Next.js omits `x-nextjs-cache` on those responses, so without it a request that did not
