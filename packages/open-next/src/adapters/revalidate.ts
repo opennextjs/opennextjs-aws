@@ -54,22 +54,19 @@ export function isRevalidationSuccess(
   if (!ALLOWED_STATUS_CODES.includes(statusCode ?? 0)) {
     return false;
   }
-  if (headers[NEXTJS_CACHE_HEADER] === "REVALIDATED") {
-    return true;
-  }
   const isPostponed =
     headers[NEXTJS_CACHE_HEADER] === undefined &&
     headers[NEXT_POSTPONED_HEADER] === "1";
-  if (!isPostponed) {
-    return false;
-  }
-  if (headers[OPEN_NEXT_REVALIDATED_HEADER] !== "1") {
+  const isRevalidated = headers[OPEN_NEXT_REVALIDATED_HEADER] === "1";
+  if (isPostponed && !isRevalidated) {
     debug(
       `Postponed response without \`${OPEN_NEXT_REVALIDATED_HEADER}\`, the page was not revalidated`,
     );
-    return false;
   }
-  return true;
+  return (
+    headers[NEXTJS_CACHE_HEADER] === "REVALIDATED" ||
+    (isPostponed && isRevalidated)
+  );
 }
 
 const defaultHandler = async (event: RevalidateEvent) => {
