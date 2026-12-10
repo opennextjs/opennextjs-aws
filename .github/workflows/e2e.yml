@@ -200,8 +200,10 @@ jobs:
             ${{ runner.os }}-turbo-
 
       # Build only the @opennextjs/aws package + its monorepo dependencies
+      # Use turbo so that the `npx turbo build` of the example apps do not restore (rewrite) the package
+      # while the other apps are building with it
       - name: Build
-        run: pnpm --filter @opennextjs/aws... run build
+        run: pnpm turbo run build --filter=@opennextjs/aws
 
       # Ensure the code patches still match the code of the Next version installed above
       - name: Check code patches against the installed Nextjs
@@ -227,9 +229,9 @@ jobs:
       - name: Deploy NextjsSite
         working-directory: examples/sst
         env:
-          OPEN_NEXT_PREBUILT: 1
+          E2E_PREBUILT: 1
           # The invalidations are awaited in "Wait for the CloudFront invalidations"
-          OPEN_NEXT_NO_INVALIDATION_WAIT: 1
+          E2E_NO_INVALIDATION_WAIT: 1
         run: npx sst deploy --stage e2e
 
       # Load app urls from .sst/output.json file
@@ -245,7 +247,7 @@ jobs:
           CACHE_COMPONENTS_APP_URL=$(jq -er '.["e2e-example-CacheComponents"].url' .sst/outputs.json)
           echo "CACHE_COMPONENTS_APP_URL=$CACHE_COMPONENTS_APP_URL" >> "$GITHUB_ENV"
 
-      # The deploy does not wait for the invalidations so that they complete while the other stacks deploy.
+      # The deploy does not wait for the invalidations so that they complete while the rest of the deploy runs.
       # Wait for them here so that the tests do not hit stale CloudFront responses.
       # The distribution ids are looked up from the (public) domains to keep them out of the logs.
       - name: Wait for the CloudFront invalidations

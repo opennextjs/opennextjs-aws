@@ -135,8 +135,8 @@ export class OpenNextCdkReferenceImplementation extends Construct {
     super(scope, id);
     this.customEnvironment = props.environment ?? {};
     this.openNextBasePath = path.join(process.cwd(), props.path);
-    // The apps can be built ahead of time (i.e. in parallel on CI)
-    if (!process.env.OPEN_NEXT_PREBUILT) {
+    // `E2E_PREBUILT` is set when the apps are built ahead of time (e.g. in parallel on CI)
+    if (!process.env.E2E_PREBUILT) {
       execSync("npm run openbuild", {
         cwd: path.join(process.cwd(), props.path),
         stdio: "inherit",
@@ -219,7 +219,7 @@ export class OpenNextCdkReferenceImplementation extends Construct {
             action: "invoke",
             parameters: {
               FunctionName: insertFn.functionName,
-              // Changes on every deploy so that the tags are inserted for each deploy.
+              // Changes on every deploy so that the resource is updated (and the tags inserted) on every deploy.
               // The function ignores the payload.
               Payload: JSON.stringify({ deployedAt: Date.now() }),
             },
@@ -450,8 +450,8 @@ export class OpenNextCdkReferenceImplementation extends Construct {
         version: Date.now().toString(16) + Math.random().toString(16).slice(2),
         distributionId: this.distribution.distributionId,
         paths: ["/*"],
-        // Waiting can be done outside of the deploy (i.e. on CI)
-        wait: !process.env.OPEN_NEXT_NO_INVALIDATION_WAIT,
+        // `E2E_NO_INVALIDATION_WAIT` is set when the invalidation is awaited outside of the deploy (e.g. on CI)
+        wait: !process.env.E2E_NO_INVALIDATION_WAIT,
       },
     });
     resource.node.addDependency(policy);
