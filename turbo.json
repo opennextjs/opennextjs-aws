@@ -12,7 +12,8 @@
       "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
     "e2e:test": {
-      "cache": false
+      "cache": false,
+      "passThroughEnv": ["E2E_WORKERS"]
     },
     "test": {
       "dependsOn": ["^build"],

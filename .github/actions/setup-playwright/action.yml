@@ -15,6 +15,8 @@ runs:
         path: ${{ runner.os == 'Windows' && format('{0}{1}', env.HOME, '\AppData\Local\ms-playwright') || runner.os == 'Linux' && '~/.cache/ms-playwright' || '~/Library/Caches/ms-playwright' }}
         key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
-    - name: Ensure Playwright is installed with dependencies
+    # The system dependencies are not installed (no `--with-deps`) as they take a while to install
+    # and the GitHub hosted runners already have them (Google Chrome is pre-installed)
+    - name: Ensure Playwright is installed
       shell: bash
-      run: pnpm --filter tests-e2e exec playwright install chromium --with-deps
+      run: pnpm --filter tests-e2e exec playwright install chromium

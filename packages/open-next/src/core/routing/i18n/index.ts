@@ -24,13 +24,47 @@ export function isLocalizedPath(path: string): boolean {
   );
 }
 
-// https://github.com/vercel/next.js/blob/canary/packages/next/src/shared/lib/i18n/get-locale-redirect.ts
-function getLocaleFromCookie(cookies: Record<string, string>) {
+/**
+ * Returns the configured locale set by the `NEXT_LOCALE` cookie.
+ *
+ * The cookie is matched case-insensitively, as in Next.js.
+ * See https://github.com/vercel/next.js/blob/canary/packages/next/src/shared/lib/i18n/get-locale-redirect.ts
+ *
+ * @param cookies The request cookies
+ * @returns The configured locale, `undefined` when the cookie is missing or not a configured locale
+ */
+function getLocaleFromCookie(
+  cookies: Record<string, string>,
+): string | undefined {
   const i18n = NextConfig.i18n;
   const nextLocale = cookies.NEXT_LOCALE?.toLowerCase();
   return nextLocale
     ? i18n?.locales.find((locale) => nextLocale === locale.toLowerCase())
     : undefined;
+}
+
+/**
+ * Returns the configured locale preferred by the `Accept-Language` header.
+ *
+ * A malformed header is ignored, as in Next.js, instead of failing the request.
+ * See https://github.com/vercel/next.js/blob/canary/packages/next/src/shared/lib/i18n/get-locale-redirect.ts
+ *
+ * @param internalEvent The request supplying the `Accept-Language` header
+ * @param i18n The locale configuration
+ * @returns The preferred locale, `undefined` when none matches or the header is malformed
+ */
+function getAcceptPreferredLocale(
+  internalEvent: InternalEvent,
+  i18n: i18nConfig,
+): string | undefined {
+  try {
+    return acceptLanguage(
+      internalEvent.headers["accept-language"],
+      i18n.locales,
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -43,9 +77,10 @@ function normalizeDomainHost(host: string): string {
   return host.split(":", 1)[0].toLowerCase();
 }
 
-// Inspired by https://github.com/vercel/next.js/blob/6d93d652e0e7ba72d9a3b66e78746dce2069db03/packages/next/src/shared/lib/i18n/detect-domain-locale.ts#L3-L25
 /**
  * Finds a locale domain by hostname (ignoring case and port) or locale.
+ *
+ * Inspired by https://github.com/vercel/next.js/blob/6d93d65/packages/next/src/shared/lib/i18n/detect-domain-locale.ts#L3-L25
  *
  * @param arg an object containing the hostname and detectedLocale
  * @returns The `DomainLocale` object if a domain is detected, `undefined` otherwise
@@ -98,10 +133,7 @@ export function detectLocale(
   }
 
   const cookiesLocale = getLocaleFromCookie(internalEvent.cookies);
-  const preferredLocale = acceptLanguage(
-    internalEvent.headers["accept-language"],
-    i18n?.locales,
-  );
+  const preferredLocale = getAcceptPreferredLocale(internalEvent, i18n);
   debug({
     cookiesLocale,
     preferredLocale,
@@ -164,9 +196,12 @@ export function localizePathname(
 }
 
 /**
+ * Redirects a request for `/` to the locale preferred by the visitor.
  *
- * @param internalEvent
- * In this function, for domain locale redirect we need to rely on the host to be present and correct
+ * The preferred locale comes from the domain, the `NEXT_LOCALE` cookie or the `Accept-Language` header,
+ * a malformed header being ignored. Domain locale redirects rely on the host to be present and correct.
+ *
+ * @param internalEvent The request to redirect
  * @returns `false` if no redirect is needed, `InternalResult` if a redirect is needed
  */
 export function handleLocaleRedirect(
@@ -180,10 +215,7 @@ export function handleLocaleRedirect(
   ) {
     return false;
   }
-  const preferredLocale = acceptLanguage(
-    internalEvent.headers["accept-language"],
-    i18n?.locales,
-  );
+  const preferredLocale = getAcceptPreferredLocale(internalEvent, i18n);
 
   const detectedLocale = detectLocale(internalEvent, i18n);
 

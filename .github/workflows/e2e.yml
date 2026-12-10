@@ -176,21 +176,15 @@ jobs:
         run: pnpm install
 
       # Install latest nextjs version
-      - name: Install Nextjs in app-router
-        working-directory: examples/app-router
-        run: pnpm add next@${{ needs.check_next_version.outputs.previousNextVersion }}
-
-      - name: Install Nextjs in pages-router
-        working-directory: examples/pages-router
-        run: pnpm add next@${{ needs.check_next_version.outputs.previousNextVersion }}
-
-      - name: Install Nextjs in app-pages-router
-        working-directory: examples/app-pages-router
-        run: pnpm add next@${{ needs.check_next_version.outputs.previousNextVersion }}
-
-      - name: Install Nextjs in cache-components
-        working-directory: examples/cache-components
-        run: pnpm add next@${{ needs.check_next_version.outputs.previousNextVersion }}
+      # A single `pnpm add` resolves the workspace once for all the examples
+      - name: Install Nextjs in the examples
+        run: >-
+          pnpm
+          --filter app-router
+          --filter pages-router
+          --filter app-pages-router
+          --filter cache-components
+          add next@${{ needs.check_next_version.outputs.previousNextVersion }}
 
       # Setup playwright
       - name: Setup Playwright
@@ -206,16 +200,38 @@ jobs:
             ${{ runner.os }}-turbo-
 
       # Build only the @opennextjs/aws package + its monorepo dependencies
+      # Use turbo so that the `npx turbo build` of the example apps do not restore (rewrite) the package
+      # while the other apps are building with it
       - name: Build
-        run: pnpm --filter @opennextjs/aws... run build
+        run: pnpm turbo run build --filter=@opennextjs/aws
 
       # Ensure the code patches still match the code of the Next version installed above
       - name: Check code patches against the installed Nextjs
         run: pnpm --filter tests-unit exec vitest run .next.test
 
+      # Build the apps in parallel, the stacks would otherwise build them sequentially
+      - name: Build the example apps
+        env:
+          # Part of the hash of the apps `build` task (see examples/*/turbo.json) so that they are built on every run.
+          # A build restored from the turbo cache would re-use the build id of a previous run,
+          # and so its cache entries (S3/DynamoDB) left on the shared e2e stage.
+          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: >-
+          pnpm
+          --parallel
+          --filter app-router
+          --filter pages-router
+          --filter app-pages-router
+          --filter cache-components
+          run openbuild
+
       # Deploy e2e stage
       - name: Deploy NextjsSite
         working-directory: examples/sst
+        env:
+          E2E_PREBUILT: 1
+          # The invalidations are awaited in "Wait for the CloudFront invalidations"
+          E2E_NO_INVALIDATION_WAIT: 1
         run: npx sst deploy --stage e2e
 
       # Load app urls from .sst/output.json file
@@ -231,7 +247,31 @@ jobs:
           CACHE_COMPONENTS_APP_URL=$(jq -er '.["e2e-example-CacheComponents"].url' .sst/outputs.json)
           echo "CACHE_COMPONENTS_APP_URL=$CACHE_COMPONENTS_APP_URL" >> "$GITHUB_ENV"
 
+      # The deploy does not wait for the invalidations so that they complete while the rest of the deploy runs.
+      # Wait for them here so that the tests do not hit stale CloudFront responses.
+      # The distribution ids are looked up from the (public) domains to keep them out of the logs.
+      - name: Wait for the CloudFront invalidations
+        timeout-minutes: 5
+        run: |
+          for url in "$APP_ROUTER_URL" "$PAGES_ROUTER_URL" "$APP_PAGES_ROUTER_URL" "$CACHE_COMPONENTS_APP_URL"; do
+            domain="${url#https://}"
+            id=$(aws cloudfront list-distributions --output text \
+              --query "DistributionList.Items[?DomainName=='$domain'].Id | [0]")
+            if [ -z "$id" ] || [ "$id" = "None" ]; then
+              echo "No distribution found for $url"
+              exit 1
+            fi
+            # Invalidations are listed from the most recent to the oldest
+            until [ "$(aws cloudfront list-invalidations --distribution-id "$id" --max-items 10 --output text \
+              --query "length(InvalidationList.Items[?Status=='InProgress'])")" = "0" ]; do
+              sleep 2
+            done
+            echo "$url: invalidations completed after ${SECONDS}s"
+          done
+
       - name: Run e2e Test
+        env:
+          E2E_WORKERS: 8
         run: npm run e2e:test
 
       - name: Archive
