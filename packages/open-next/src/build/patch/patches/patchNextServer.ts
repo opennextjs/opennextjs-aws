@@ -66,19 +66,32 @@ fix:
  return globalThis.__openNextAls.getStore()?.waitUntil;
 `;
 
-// `NextServer#handleCatchallRenderRequest` computes the router-server-context
-// key (and the `relativeProjectDir` request meta) from
-// `path.relative(process.cwd(), this.dir)`. Route modules read the context
-// back using the `relativeProjectDir` baked in at build time, which is always
-// an empty string in OpenNext. Those only line up when `process.cwd()`
-// matches `this.dir`, which isn't guaranteed on every deployment target
-// (`process.chdir` is a no-op on Cloudflare Workers, for example). Bake the
-// build-time key in directly so the write side no longer depends on the
-// working directory.
-export const bakeRelativeProjectDirRule = `
+/**
+ * Also registers the router server context under the build-time `relativeProjectDir` (`""`).
+ *
+ * `NextNodeServer#handleCatchallRenderRequest` registers the context under
+ * `path.relative(process.cwd(), this.dir)`, while page route modules read it under the build-time
+ * `relativeProjectDir`. Both keys only match when `process.cwd()` is `this.dir`, which
+ * `process.chdir` can not guarantee on every runtime.
+ *
+ * Without the context, Pages Router `notFound` results render a bare `This page could not be found`
+ * body instead of the app's 404 page, and `nxtP` prefixed query params override the route params.
+ *
+ * The context object is aliased rather than registered under `""` because API routes (Next 15.5+)
+ * read it under the `relativeProjectDir` request meta set by `runApi`. Both keys share the same
+ * object, so the properties set after the registration apply to both.
+ */
+export const aliasRouterServerContextRule = `
 rule:
-  pattern: (0, $MOD.relative)(process.cwd(), this.dir)
-fix: "''"
+  pattern: |-
+    if ($COND) {
+      $CONTEXTS[relativeProjectDir] = $CONTEXT;
+    }
+fix: |-
+  if ($COND) {
+    $CONTEXTS[relativeProjectDir] = $CONTEXT;
+  }
+  $CONTEXTS[""] = $CONTEXTS[relativeProjectDir];
 `;
 
 /**
@@ -214,13 +227,12 @@ export const patchNextServer: CodePatcher = {
       contentFilter: /render404: this\.render404\.bind\(this\)/,
       patchCode: createPatchCode(exposeRevalidateRule),
     },
-    // Bake the build-time `relativeProjectDir` key into the router-server
-    // context registration and the `relativeProjectDir` request meta,
-    // instead of relying on `process.cwd()` matching the server directory.
+    // Register the router server context under the key read by page route modules
     {
+      versions: ">=15.4.0",
       pathFilter,
       contentFilter: /RouterServerContextSymbol/,
-      patchCode: createPatchCode(bakeRelativeProjectDirRule),
+      patchCode: createPatchCode(aliasRouterServerContextRule),
     },
     ...babelPatches,
   ],

@@ -4,6 +4,7 @@ import {
   patchCode,
 } from "@opennextjs/aws/build/patch/astCodePatcher.js";
 import {
+  aliasRouterServerContextRule,
   createEmptyBodyRule,
   disablePreloadingRule,
   emptyHandleNextImageRequestRule,
@@ -1160,6 +1161,84 @@ _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContext
     it("should not patch other calls to render404", () => {
       const code = "async function f() { await this.render404(req, res); }";
       expect(patchCode(code, exposeRevalidateRule)).toBe(code);
+    });
+  });
+
+  describe("aliasRouterServerContextRule", () => {
+    // Next 16.x
+    const routerServerContextCode = `
+class NextNodeServer extends _baseserver.default {
+    constructor(options){
+        this.handleCatchallRenderRequest = async (req, res, parsedUrl)=>{
+            if (!_routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol]) {
+                _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol] = {};
+            }
+            const relativeProjectDir = (0, _path.relative)(process.cwd(), this.dir);
+            const existingServerContext = _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir];
+            if (!existingServerContext) {
+                _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir] = {
+                    render404: this.render404.bind(this),
+                    getAssetPrefix: this.getAssetPrefix.bind(this)
+                };
+            }
+            _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir].nextConfig = this.nextConfig;
+            _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir].isWrappedByNextServer = true;
+        };
+    }
+}
+`;
+
+    it("should alias the router server context under the empty project dir", () => {
+      expect(
+        computePatchDiff(
+          "next-server.js",
+          routerServerContextCode,
+          aliasRouterServerContextRule,
+        ),
+      ).toMatchInlineSnapshot(`
+        "Index: next-server.js
+        ===================================================================
+        --- next-server.js
+        +++ next-server.js
+        @@ -1,5 +1,4 @@
+        -
+         class NextNodeServer extends _baseserver.default {
+             constructor(options){
+                 this.handleCatchallRenderRequest = async (req, res, parsedUrl)=>{
+                     if (!_routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol]) {
+        @@ -7,13 +6,14 @@
+                     }
+                     const relativeProjectDir = (0, _path.relative)(process.cwd(), this.dir);
+                     const existingServerContext = _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir];
+                     if (!existingServerContext) {
+        -                _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir] = {
+        +  _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir] = {
+                             render404: this.render404.bind(this),
+                             getAssetPrefix: this.getAssetPrefix.bind(this)
+                         };
+        -            }
+        +}
+        +_routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][""] = _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir];
+                     _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir].nextConfig = this.nextConfig;
+                     _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir].isWrappedByNextServer = true;
+                 };
+             }
+        "
+      `);
+    });
+
+    it("should alias the router server context on Next 15.4", () => {
+      const next154Code = `
+const relativeProjectDir = (0, _path.relative)(process.cwd(), this.dir);
+if (!_routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir]) {
+    _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir] = {
+        render404: this.render404.bind(this)
+    };
+}
+`;
+      expect(patchCode(next154Code, aliasRouterServerContextRule)).toContain(
+        '_routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][""] = _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir];',
+      );
     });
   });
 });

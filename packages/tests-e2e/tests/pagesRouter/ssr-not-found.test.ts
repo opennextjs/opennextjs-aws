@@ -10,4 +10,5 @@ test("should render the 404 page for a getServerSideProps `notFound` result", as
   // The route module renders a bare `This page could not be found` body when it cannot reach
   // `routerServerContext.render404`, so assert on the rendered 404 page rather than its text.
   await expect(page.locator("#__next")).toBeAttached();
+  await expect(page.getByTestId("not-found")).toHaveText("Custom 404");
 });
