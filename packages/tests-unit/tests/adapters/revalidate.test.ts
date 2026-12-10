@@ -86,11 +86,26 @@ describe("revalidate adapter", () => {
     });
 
     it.each([200, 307, 404])(
-      "accepts a %i PPR response with x-nextjs-postponed: 1 and no x-nextjs-cache, logged at the debug level",
+      "accepts a %i PPR response with x-nextjs-postponed: 1, x-opennext-revalidated: 1 and no x-nextjs-cache",
+      (statusCode) => {
+        expect(
+          isRevalidationSuccess(statusCode, {
+            "x-nextjs-postponed": "1",
+            "x-opennext-revalidated": "1",
+          }),
+        ).toBe(true);
+        expect(debug).not.toHaveBeenCalled();
+      },
+    );
+
+    // e.g. a wrong preview mode id (blue/green deploy, message replayed against a new build):
+    // Next.js serves the cached page, with the same headers as a regeneration.
+    it.each([200, 307, 404])(
+      "rejects a %i PPR response without x-opennext-revalidated, logged at the debug level",
       (statusCode) => {
         expect(
           isRevalidationSuccess(statusCode, { "x-nextjs-postponed": "1" }),
-        ).toBe(true);
+        ).toBe(false);
         expect(debug).toHaveBeenCalledTimes(1);
       },
     );
@@ -102,9 +117,14 @@ describe("revalidate adapter", () => {
         headers: { "x-nextjs-cache": "REVALIDATED" },
       },
       {
-        name: "500 with x-nextjs-postponed: 1",
+        name: "500 with x-nextjs-postponed: 1 and x-opennext-revalidated: 1",
         statusCode: 500,
-        headers: { "x-nextjs-postponed": "1" },
+        headers: { "x-nextjs-postponed": "1", "x-opennext-revalidated": "1" },
+      },
+      {
+        name: "200 with x-nextjs-cache: HIT and x-opennext-revalidated: 1",
+        statusCode: 200,
+        headers: { "x-nextjs-cache": "HIT", "x-opennext-revalidated": "1" },
       },
       {
         name: "200 with x-nextjs-cache: HIT",
@@ -141,7 +161,10 @@ describe("revalidate adapter", () => {
 
   describe("handler", () => {
     it("succeeds for a revalidated PPR page without x-nextjs-cache", async () => {
-      mockHttpsResponse(200, { "x-nextjs-postponed": "1" });
+      mockHttpsResponse(200, {
+        "x-nextjs-postponed": "1",
+        "x-opennext-revalidated": "1",
+      });
 
       const result = await handler({
         type: "revalidate",
@@ -164,6 +187,7 @@ describe("revalidate adapter", () => {
 
     it("returns failed records when the page was not revalidated or errors", async () => {
       mockHttpsResponse(200, { "x-nextjs-cache": "HIT" });
+      mockHttpsResponse(200, { "x-nextjs-postponed": "1" });
       requestMock.mockImplementationOnce(() => {
         const req = Object.assign(new EventEmitter(), {
           end: () => req.emit("error", new Error("network error")),
@@ -173,7 +197,8 @@ describe("revalidate adapter", () => {
 
       const records = [
         { host: "example.com", url: "/hit", id: "1" },
-        { host: "example.com", url: "/err", id: "2" },
+        { host: "example.com", url: "/ppr-not-revalidated", id: "2" },
+        { host: "example.com", url: "/err", id: "3" },
       ];
       const result = await handler({ type: "revalidate", records });
 
