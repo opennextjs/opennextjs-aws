@@ -135,6 +135,34 @@ describe("localizePath", () => {
     expect(result).toEqual("/fr/foo");
   });
 
+  it("should ignore a malformed accept-language header", () => {
+    const headers = ["en-US,fr;q=0.9;q=0.9", "fr;foo=bar", ";q=0.5,fr"];
+    for (const header of headers) {
+      const event = createEvent({
+        url: "http://localhost/foo",
+        headers: {
+          "accept-language": header,
+        },
+      });
+
+      expect(localizePath(event)).toEqual("/en/foo");
+    }
+  });
+
+  it("should use the NEXT_LOCALE cookie with a malformed accept-language header", () => {
+    const event = createEvent({
+      url: "http://localhost/foo",
+      headers: {
+        "accept-language": "en-US,en;q=0.9;q=0.9",
+      },
+      cookies: {
+        NEXT_LOCALE: "fr",
+      },
+    });
+
+    expect(localizePath(event)).toEqual("/fr/foo");
+  });
+
   it("should fallback to default locale if no cookie or header are set", () => {
     const event = createEvent({
       url: "http://localhost/foo",
@@ -422,6 +450,36 @@ describe("handleLocaleRedirect", () => {
     const result = handleLocaleRedirect(event);
 
     expect(result).toMatchObject({
+      statusCode: 307,
+      headers: {
+        Location: "http://localhost/fr",
+      },
+    });
+  });
+
+  it("should not redirect with a malformed accept-language header", () => {
+    const event = createEvent({
+      url: "http://localhost",
+      headers: {
+        "accept-language": "fr;q=0.9;q=0.9",
+      },
+    });
+
+    expect(handleLocaleRedirect(event)).toBe(false);
+  });
+
+  it("should redirect to the NEXT_LOCALE cookie locale with a malformed accept-language header", () => {
+    const event = createEvent({
+      url: "http://localhost",
+      headers: {
+        "accept-language": "en-US,en;q=0.9;q=0.9",
+      },
+      cookies: {
+        NEXT_LOCALE: "fr",
+      },
+    });
+
+    expect(handleLocaleRedirect(event)).toMatchObject({
       statusCode: 307,
       headers: {
         Location: "http://localhost/fr",
