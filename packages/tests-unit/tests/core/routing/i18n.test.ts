@@ -135,9 +135,9 @@ describe("localizePath", () => {
     expect(result).toEqual("/fr/foo");
   });
 
-  it("should ignore a malformed accept-language header", () => {
-    const headers = ["en-US,fr;q=0.9;q=0.9", "fr;foo=bar", ";q=0.5,fr"];
-    for (const header of headers) {
+  it.each(["en-US,fr;q=0.9;q=0.9", "fr;foo=bar", ";q=0.5,fr"])(
+    "should ignore a malformed accept-language header: %s",
+    (header) => {
       const event = createEvent({
         url: "http://localhost/foo",
         headers: {
@@ -146,8 +146,8 @@ describe("localizePath", () => {
       });
 
       expect(localizePath(event)).toEqual("/en/foo");
-    }
-  });
+    },
+  );
 
   it("should use the NEXT_LOCALE cookie with a malformed accept-language header", () => {
     const event = createEvent({
