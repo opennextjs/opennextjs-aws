@@ -33,6 +33,22 @@ function getLocaleFromCookie(cookies: Record<string, string>) {
     : undefined;
 }
 
+// https://github.com/vercel/next.js/blob/canary/packages/next/src/shared/lib/i18n/get-locale-redirect.ts
+function getAcceptPreferredLocale(
+  internalEvent: InternalEvent,
+  i18n: i18nConfig,
+) {
+  try {
+    return acceptLanguage(
+      internalEvent.headers["accept-language"],
+      i18n.locales,
+    );
+  } catch {
+    // A malformed header is ignored, as in Next.js
+    return undefined;
+  }
+}
+
 /**
  * Returns the lowercase hostname without its port, as Next.js `getHostname` does.
  *
@@ -98,10 +114,7 @@ export function detectLocale(
   }
 
   const cookiesLocale = getLocaleFromCookie(internalEvent.cookies);
-  const preferredLocale = acceptLanguage(
-    internalEvent.headers["accept-language"],
-    i18n?.locales,
-  );
+  const preferredLocale = getAcceptPreferredLocale(internalEvent, i18n);
   debug({
     cookiesLocale,
     preferredLocale,
@@ -180,10 +193,7 @@ export function handleLocaleRedirect(
   ) {
     return false;
   }
-  const preferredLocale = acceptLanguage(
-    internalEvent.headers["accept-language"],
-    i18n?.locales,
-  );
+  const preferredLocale = getAcceptPreferredLocale(internalEvent, i18n);
 
   const detectedLocale = detectLocale(internalEvent, i18n);
 
