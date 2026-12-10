@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { type APIResponse, expect, test } from "@playwright/test";
 
 test("Server Actions", async ({ page }) => {
   await page.goto("/");
@@ -75,17 +75,33 @@ for (const { name, editPath, backPath, heading, saved } of [
     await page.getByRole("textbox", { name: "Draft" }).fill("hello");
 
     // The editor saves the draft when it unmounts, the action is posted to the next page.
-    const responsePromise = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        response.request().headers()["next-action"] !== undefined,
+    // The test sends the action and fulfills the page with the response. Chromium can report a
+    // `no-store` response that Next reads with a stream reader as failed (`net::ERR_ABORTED`)
+    // and then discards its body, so it can not be read from the page.
+    let resolveAction: (response: APIResponse) => void = () => {};
+    const actionResponse = new Promise<APIResponse>((resolve) => {
+      resolveAction = resolve;
+    });
+    await page.route(
+      (url) => url.pathname === backPath,
+      async (route) => {
+        const request = route.request();
+        if (
+          request.method() !== "POST" ||
+          request.headers()["next-action"] === undefined
+        ) {
+          return route.fallback();
+        }
+        const response = await route.fetch();
+        resolveAction(response);
+        await route.fulfill({ response });
+      },
     );
     await page.getByRole("link", { name: "Back" }).click();
     await page.waitForURL(backPath);
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
 
-    const response = await responsePromise;
-    expect(new URL(response.url()).pathname).toBe(backPath);
+    const response = await actionResponse;
     expect(response.status()).toBe(200);
     expect(response.headers()["content-type"]).toContain("text/x-component");
     expect(await response.text()).toContain(saved);
