@@ -52,7 +52,12 @@ describe("patchBackgroundRevalidation", () => {
                               revalidate: cachedResponse.curRevalidate
                           });
                           resolved = true;
-                          if ((context.isFallback || ((globalThis.__openNextAls?.getStore() ?? {}).isStale = !!cachedResponse.isStale), true)) {
+                          if ((() => {
+        if (context.isFallback) return context.isPrefetch || !cachedResponse.isStale;
+        const store = globalThis.__openNextAls?.getStore();
+        if (store) store.isStale = !!cachedResponse.isStale;
+        return true;
+      })()) {
                               // The cached value is still valid, so we don't need
                               // to update it yet.
                               return null;
@@ -66,7 +71,12 @@ describe("patchBackgroundRevalidation", () => {
       "if (previousIncrementalCacheEntry && !context.isOnDemandRevalidate && previousIncrementalCacheEntry.isStale !== -1) {
                           resolve(previousIncrementalCacheEntry);
                           resolved = true;
-                          if ((context.isFallback || ((globalThis.__openNextAls?.getStore() ?? {}).isStale = !!previousIncrementalCacheEntry.isStale), true)) {
+                          if ((() => {
+        if (context.isFallback) return context.isPrefetch || !previousIncrementalCacheEntry.isStale;
+        const store = globalThis.__openNextAls?.getStore();
+        if (store) store.isStale = !!previousIncrementalCacheEntry.isStale;
+        return true;
+      })()) {
                               // The cached value is still valid, so we don't need to update it yet.
                               return previousIncrementalCacheEntry;
                           }
@@ -84,7 +94,14 @@ describe("patchBackgroundRevalidation", () => {
 
   it("Should patch the minified code of the compiled runtimes", () => {
     expect(patchCode(codeToPatchMinified, rule)).toMatchInlineSnapshot(
-      `"if((a=await r.incrementalCache.get(e,{isFallback:r.isFallback}))&&!r.isOnDemandRevalidate&&-1!==a.isStale&&(n(a),i=!0,(r.isFallback || ((globalThis.__openNextAls?.getStore() ?? {}).isStale = !!a.isStale), true)))return a;let s=await this.revalidate(e,r.incrementalCache,t,a,i);"`,
+      `
+      "if((a=await r.incrementalCache.get(e,{isFallback:r.isFallback}))&&!r.isOnDemandRevalidate&&-1!==a.isStale&&(n(a),i=!0,(() => {
+        if (r.isFallback) return r.isPrefetch || !a.isStale;
+        const store = globalThis.__openNextAls?.getStore();
+        if (store) store.isStale = !!a.isStale;
+        return true;
+      })()))return a;let s=await this.revalidate(e,r.incrementalCache,t,a,i);"
+    `,
     );
   });
 

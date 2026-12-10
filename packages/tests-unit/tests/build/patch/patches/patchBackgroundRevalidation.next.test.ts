@@ -78,9 +78,24 @@ describe.each(getInstalledNextPackages())(
       },
       // The fallback shell looked up while rendering an uncached page
       {
+        name: "fresh fallback",
+        stale: false,
+        fallback: true,
+        regenerate: false,
+      },
+      // Served stale, then regenerated in the background by Next.js
+      {
         name: "stale fallback",
         stale: true,
         fallback: true,
+        regenerate: true,
+        background: true,
+      },
+      {
+        name: "stale fallback prefetch",
+        stale: true,
+        fallback: true,
+        prefetch: true,
         regenerate: false,
       },
       { name: "on-demand", stale: true, onDemand: true, regenerate: true },
@@ -124,7 +139,10 @@ describe.each(getInstalledNextPackages())(
         expect(cache.revalidate).toHaveBeenCalledTimes(
           testCase.regenerate ? 1 : 0,
         );
-        expect(resolve).toHaveBeenCalledTimes(testCase.regenerate ? 0 : 1);
+        // The cached entry is served unless it is regenerated in the foreground
+        expect(resolve).toHaveBeenCalledTimes(
+          testCase.regenerate && !testCase.background ? 0 : 1,
+        );
         // The verdict is only recorded for an entry of the requested path that is served
         expect(store.isStale).toBe(testCase.recorded);
       },
