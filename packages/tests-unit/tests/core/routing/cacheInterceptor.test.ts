@@ -640,6 +640,31 @@ describe("cacheInterceptor", () => {
     });
   });
 
+  it("should lowercase the header keys stored in the cache entry", async () => {
+    incrementalCache.get.mockResolvedValueOnce({
+      value: {
+        type: "app",
+        html: "Hello, world!",
+        meta: {
+          headers: {
+            "Content-Security-Policy": "script-src 'sha256-abc'",
+            "X-Next-Cache-Tags": "_N_T_/layout",
+          },
+        },
+      },
+    });
+
+    const result = await cacheInterceptor(createEvent({ url: "/albums" }));
+
+    expect(result.headers).toEqual(
+      expect.objectContaining({
+        "content-security-policy": "script-src 'sha256-abc'",
+      }),
+    );
+    expect(result.headers).not.toHaveProperty("Content-Security-Policy");
+    expect(result.headers).not.toHaveProperty("X-Next-Cache-Tags");
+  });
+
   it("should take no action when cache returns unrecognized type", async () => {
     const event = createEvent({
       url: "/albums",

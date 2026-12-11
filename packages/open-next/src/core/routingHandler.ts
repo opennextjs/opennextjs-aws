@@ -5,6 +5,7 @@ import {
   PrerenderManifest,
   RoutesManifest,
 } from "config/index";
+import { parseSetCookieHeader } from "http/util";
 import type { RewriteDefinition } from "types/next-types";
 import type {
   InternalEvent,
@@ -83,28 +84,115 @@ type RoutingResponseHeaders = Record<string, string | string[] | undefined>;
  *
  * `nextConfigHeaders` take precedence over `middlewareHeaders` on the response.
  *
+ * On a result, the routing headers override the result headers unless `mergeHeadersPriority` is `"handler"`.
+ * The `set-cookie` headers are merged instead, the cookies of the side that takes precedence come last.
+ *
  * @param eventOrResult The event or result to add the headers to, its headers are mutated
  * @param nextConfigHeaders The response headers from the `next.config` `headers()`
  * @param middlewareHeaders The response headers set by the middleware
+ * @param mergeHeadersPriority Whether the routing (`"middleware"`) or the result (`"handler"`) headers take precedence,
+ *   only used for a result
  */
 function applyResponseHeaders(
   eventOrResult: InternalEvent | InternalResult,
   nextConfigHeaders: RoutingResponseHeaders,
   middlewareHeaders: RoutingResponseHeaders,
+  mergeHeadersPriority: "middleware" | "handler" = "middleware",
 ) {
   const isResult = isInternalResult(eventOrResult);
   const headers = eventOrResult.headers;
+  const handlerPriority = isResult && mergeHeadersPriority === "handler";
+  const handlerKeys = new Set(handlerPriority ? Object.keys(headers) : []);
   const addHeaders = (source: RoutingResponseHeaders, keyPrefix: string) => {
     for (const [key, value] of Object.entries(source)) {
-      if (value) {
-        headers[keyPrefix + key] = Array.isArray(value)
-          ? value.join(",")
-          : value;
+      if (
+        !value ||
+        (isResult && key === "set-cookie") ||
+        handlerKeys.has(key)
+      ) {
+        continue;
       }
+      headers[keyPrefix + key] = Array.isArray(value) ? value.join(",") : value;
     }
   };
   addHeaders(middlewareHeaders, isResult ? "" : MIDDLEWARE_HEADER_PREFIX);
   addHeaders(nextConfigHeaders, isResult ? "" : NEXT_CONFIG_HEADER_PREFIX);
+  if (isResult) {
+    // As for the other headers, the `next.config` cookies replace the middleware ones
+    // (with `middlewareHeadersOverrideNextConfigHeaders`, `nextConfigHeaders` has no cookies when the middleware has).
+    const routingCookies = parseSetCookieHeader(
+      nextConfigHeaders["set-cookie"] || middlewareHeaders["set-cookie"],
+    );
+    if (routingCookies.length > 0) {
+      const resultCookies = parseSetCookieHeader(headers["set-cookie"]);
+      headers["set-cookie"] = handlerPriority
+        ? [...routingCookies, ...resultCookies]
+        : [...resultCookies, ...routingCookies];
+    }
+  }
+}
+
+type HeaderRecord = InternalEvent["headers"];
+
+/**
+ * Splits the headers of a routed event into the request and response headers.
+ *
+ * The routing adds the middleware and `next.config` response headers to the event with a prefix each (see
+ * `applyResponseHeaders`). As in Next.js, both go on the response but only the middleware headers go on the request:
+ * a `Content-Security-Policy` from `next.config` must not replace the one, holding the script nonce, that the
+ * middleware set on the request.
+ *
+ * @param eventHeaders The headers of the routed event, not modified
+ * @returns The headers to send to Next.js and the headers to set on the response
+ */
+export function splitRoutingHeaders(eventHeaders: HeaderRecord): {
+  requestHeaders: HeaderRecord;
+  responseHeaders: HeaderRecord;
+} {
+  const requestHeaders: HeaderRecord = {};
+  const middlewareHeaders: HeaderRecord = {};
+  const nextConfigHeaders: HeaderRecord = {};
+  for (const [key, value] of Object.entries(eventHeaders)) {
+    if (key.startsWith(MIDDLEWARE_HEADER_PREFIX)) {
+      middlewareHeaders[key.slice(MIDDLEWARE_HEADER_PREFIX_LEN)] = value;
+    } else if (key.startsWith(NEXT_CONFIG_HEADER_PREFIX)) {
+      nextConfigHeaders[key.slice(NEXT_CONFIG_HEADER_PREFIX_LEN)] = value;
+    } else {
+      requestHeaders[key] = value;
+    }
+  }
+  return {
+    requestHeaders: { ...requestHeaders, ...middlewareHeaders },
+    // The routing already dropped the `next.config` headers that must not take precedence.
+    responseHeaders: { ...middlewareHeaders, ...nextConfigHeaders },
+  };
+}
+
+/**
+ * Returns which of the routing or the handler headers take precedence on a cache-interception result.
+ *
+ * `dangerous.headersAndCookiesPriority` receives the same event as on the server path (see `requestHandler`):
+ * the request headers with the middleware response headers applied.
+ *
+ * @param event The routed event, not modified
+ * @param nextConfigHeaders The response headers from the `next.config` `headers()`
+ * @param middlewareHeaders The response headers set by the middleware
+ * @returns The priority, `"middleware"` when `headersAndCookiesPriority` is not configured
+ */
+function getMergeHeadersPriority(
+  event: InternalEvent,
+  nextConfigHeaders: RoutingResponseHeaders,
+  middlewareHeaders: RoutingResponseHeaders,
+): "middleware" | "handler" {
+  const getPriority =
+    globalThis.openNextConfig.dangerous?.headersAndCookiesPriority;
+  if (!getPriority) {
+    return "middleware";
+  }
+  const routedEvent = { ...event, headers: { ...event.headers } };
+  applyResponseHeaders(routedEvent, nextConfigHeaders, middlewareHeaders);
+  routedEvent.headers = splitRoutingHeaders(routedEvent.headers).requestHeaders;
+  return getPriority(routedEvent);
 }
 
 /**
@@ -376,12 +464,18 @@ export default async function routingHandler(
       !isInternalResult(eventOrResult)
     ) {
       debug("Cache interception enabled");
-      eventOrResult = await cacheInterceptor(eventOrResult, resolvedRoutes);
+      const interceptedEvent = eventOrResult;
+      eventOrResult = await cacheInterceptor(interceptedEvent, resolvedRoutes);
       if (isInternalResult(eventOrResult)) {
         applyResponseHeaders(
           eventOrResult,
           nextConfigHeaders,
           middlewareHeaders,
+          getMergeHeadersPriority(
+            interceptedEvent,
+            nextConfigHeaders,
+            middlewareHeaders,
+          ),
         );
         return eventOrResult;
       }
