@@ -85,8 +85,7 @@ type RoutingResponseHeaders = Record<string, string | string[] | undefined>;
  * `nextConfigHeaders` take precedence over `middlewareHeaders` on the response.
  *
  * On a result, the routing headers override the result headers unless `mergeHeadersPriority` is `"handler"`.
- * The `set-cookie` headers are merged instead: the cookies of the side that takes precedence come last, with the
- * `next.config` cookies after the middleware ones.
+ * The `set-cookie` headers are merged instead, the cookies of the side that takes precedence come last.
  *
  * @param eventOrResult The event or result to add the headers to, its headers are mutated
  * @param nextConfigHeaders The response headers from the `next.config` `headers()`
@@ -119,10 +118,11 @@ function applyResponseHeaders(
   addHeaders(middlewareHeaders, isResult ? "" : MIDDLEWARE_HEADER_PREFIX);
   addHeaders(nextConfigHeaders, isResult ? "" : NEXT_CONFIG_HEADER_PREFIX);
   if (isResult) {
-    const routingCookies = [
-      ...parseSetCookieHeader(middlewareHeaders["set-cookie"]),
-      ...parseSetCookieHeader(nextConfigHeaders["set-cookie"]),
-    ];
+    // As for the other headers, the `next.config` cookies replace the middleware ones
+    // (with `middlewareHeadersOverrideNextConfigHeaders`, `nextConfigHeaders` has no cookies when the middleware has).
+    const routingCookies = parseSetCookieHeader(
+      nextConfigHeaders["set-cookie"] || middlewareHeaders["set-cookie"],
+    );
     if (routingCookies.length > 0) {
       const resultCookies = parseSetCookieHeader(headers["set-cookie"]);
       headers["set-cookie"] = handlerPriority

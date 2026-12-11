@@ -520,16 +520,21 @@ describe("routingHandler", () => {
       `);
     });
 
+    // Like the other headers, the `next.config` cookies replace the middleware ones unless
+    // `middlewareHeadersOverrideNextConfigHeaders` is set. The result is merged with the cached cookies.
     it.each([
-      ["middleware", ["cached=1; Path=/", "mw=1; Path=/", "cfg=1; Path=/"]],
-      ["handler", ["mw=1; Path=/", "cfg=1; Path=/", "cached=1; Path=/"]],
+      ["middleware", false, ["cached=1; Path=/", "cfg=1; Path=/"]],
+      ["handler", false, ["cfg=1; Path=/", "cached=1; Path=/"]],
+      ["middleware", true, ["cached=1; Path=/", "mw=1; Path=/"]],
+      ["handler", true, ["mw=1; Path=/", "cached=1; Path=/"]],
     ] as const)(
-      "keeps the cached, middleware, and next.config set-cookie headers on cache-interception hits when headersAndCookiesPriority returns %s",
-      async (priority, expectedCookies) => {
+      "merges the cached and routing set-cookie headers on cache-interception hits when headersAndCookiesPriority returns %s (middleware override: %s)",
+      async (priority, override, expectedCookies) => {
         vi.stubGlobal("openNextConfig", {
           dangerous: {
             enableCacheInterception: true,
             headersAndCookiesPriority: () => priority,
+            middlewareHeadersOverrideNextConfigHeaders: override,
           },
         });
         configHeaders.push({
