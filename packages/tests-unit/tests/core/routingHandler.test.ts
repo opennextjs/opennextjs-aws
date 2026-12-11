@@ -557,6 +557,56 @@ describe("routingHandler", () => {
       },
     );
 
+    it("passes the request headers with the middleware response headers to headersAndCookiesPriority on cache-interception hits", async () => {
+      const headersAndCookiesPriority = vi.fn((event: InternalEvent) =>
+        event.headers["x-headers-priority"] === "handler"
+          ? "handler"
+          : "middleware",
+      );
+      vi.stubGlobal("openNextConfig", {
+        dangerous: {
+          enableCacheInterception: true,
+          headersAndCookiesPriority,
+        },
+      });
+      handleMiddleware.mockImplementation(async (event: InternalEvent) => ({
+        ...event,
+        responseHeaders: {
+          "x-both": "middleware",
+          "x-headers-priority": "handler",
+        },
+      }));
+      cacheInterceptor.mockImplementation(async () => ({
+        type: "core",
+        statusCode: 200,
+        headers: { "x-both": "cached" },
+        body: new ReadableStream(),
+        isBase64Encoded: false,
+      }));
+
+      const result = (await routingHandler(
+        {
+          ...createEvent("/catalog/new/alpha/a"),
+          headers: { "x-client": "client" },
+        },
+        {},
+      )) as InternalResult;
+
+      // Same headers as the event the server path passes (see `splitRoutingHeaders`):
+      // no `next.config` headers and no prefixed headers.
+      expect(headersAndCookiesPriority).toHaveBeenCalledTimes(1);
+      expect(headersAndCookiesPriority.mock.calls[0][0].headers).toEqual({
+        "x-client": "client",
+        "x-both": "middleware",
+        "x-headers-priority": "handler",
+      });
+      expect(result.headers).toEqual({
+        "x-both": "cached",
+        "x-config-only": "next.config",
+        "x-headers-priority": "handler",
+      });
+    });
+
     it.each([
       [false, "next.config"],
       [true, "middleware"],

@@ -161,6 +161,33 @@ export function splitRoutingHeaders(eventHeaders: HeaderRecord): {
 }
 
 /**
+ * Returns which of the routing or the handler headers take precedence on a cache-interception result.
+ *
+ * `dangerous.headersAndCookiesPriority` receives the same event as on the server path (see `requestHandler`):
+ * the request headers with the middleware response headers applied.
+ *
+ * @param event The routed event, not modified
+ * @param nextConfigHeaders The response headers from the `next.config` `headers()`
+ * @param middlewareHeaders The response headers set by the middleware
+ * @returns The priority, `"middleware"` when `headersAndCookiesPriority` is not configured
+ */
+function getMergeHeadersPriority(
+  event: InternalEvent,
+  nextConfigHeaders: RoutingResponseHeaders,
+  middlewareHeaders: RoutingResponseHeaders,
+): "middleware" | "handler" {
+  const getPriority =
+    globalThis.openNextConfig.dangerous?.headersAndCookiesPriority;
+  if (!getPriority) {
+    return "middleware";
+  }
+  const routedEvent = { ...event, headers: { ...event.headers } };
+  applyResponseHeaders(routedEvent, nextConfigHeaders, middlewareHeaders);
+  routedEvent.headers = splitRoutingHeaders(routedEvent.headers).requestHeaders;
+  return getPriority(routedEvent);
+}
+
+/**
  * Applies routing rules and middleware to an incoming request.
  *
  * Routing errors fall back to the Next.js 500 page.
@@ -432,17 +459,15 @@ export default async function routingHandler(
       const interceptedEvent = eventOrResult;
       eventOrResult = await cacheInterceptor(interceptedEvent, resolvedRoutes);
       if (isInternalResult(eventOrResult)) {
-        const mergeHeadersPriority = globalThis.openNextConfig.dangerous
-          ?.headersAndCookiesPriority
-          ? globalThis.openNextConfig.dangerous.headersAndCookiesPriority(
-              interceptedEvent,
-            )
-          : "middleware";
         applyResponseHeaders(
           eventOrResult,
           nextConfigHeaders,
           middlewareHeaders,
-          mergeHeadersPriority,
+          getMergeHeadersPriority(
+            interceptedEvent,
+            nextConfigHeaders,
+            middlewareHeaders,
+          ),
         );
         return eventOrResult;
       }
