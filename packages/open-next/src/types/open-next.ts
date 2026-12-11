@@ -92,7 +92,8 @@ export interface DangerousOptions {
   enableCacheInterception?: boolean;
   /**
    * Function to determine which headers or cookies takes precedence.
-   * By default, the middleware headers and cookies will override the handler headers and cookies.
+   * By default, the middleware and next config headers override the handler headers.
+   * The cookies of both are kept, the ones that take precedence are set last.
    * This is executed for every request and after next config headers and middleware has executed,
    * including on cache-interception hits.
    */

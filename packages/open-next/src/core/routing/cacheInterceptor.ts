@@ -143,10 +143,12 @@ const MIDDLEWARE_SET_COOKIE_HEADER = "x-middleware-set-cookie";
  * Returns the headers stored in a cache entry, without the internal headers.
  *
  * The internal headers are `x-middleware-set-cookie` and `x-next-cache-tags`.
+ * The keys are lowercased so that the routing headers, also lowercase, replace them instead of being added
+ * next to them (see `applyResponseHeaders`).
  * The cache entry is not mutated as it could be shared (i.e. by an in-memory cache).
  *
  * @param headers The headers stored in the cache entry meta
- * @returns A copy of the headers without the internal headers
+ * @returns A copy of the headers without the internal headers, keyed by lowercase name
  */
 function getCachedResponseHeaders(
   headers: Meta["headers"],

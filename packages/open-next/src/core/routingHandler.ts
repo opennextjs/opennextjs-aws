@@ -84,9 +84,15 @@ type RoutingResponseHeaders = Record<string, string | string[] | undefined>;
  *
  * `nextConfigHeaders` take precedence over `middlewareHeaders` on the response.
  *
+ * On a result, the routing headers override the result headers unless `mergeHeadersPriority` is `"handler"`.
+ * The `set-cookie` headers are merged instead: the cookies of the side that takes precedence come last, with the
+ * `next.config` cookies after the middleware ones.
+ *
  * @param eventOrResult The event or result to add the headers to, its headers are mutated
  * @param nextConfigHeaders The response headers from the `next.config` `headers()`
  * @param middlewareHeaders The response headers set by the middleware
+ * @param mergeHeadersPriority Whether the routing (`"middleware"`) or the result (`"handler"`) headers take precedence,
+ *   only used for a result
  */
 function applyResponseHeaders(
   eventOrResult: InternalEvent | InternalResult,
@@ -96,24 +102,14 @@ function applyResponseHeaders(
 ) {
   const isResult = isInternalResult(eventOrResult);
   const headers = eventOrResult.headers;
-  const resultHeaderKeys = isResult ? new Set(Object.keys(headers)) : undefined;
+  const handlerPriority = isResult && mergeHeadersPriority === "handler";
+  const handlerKeys = new Set(handlerPriority ? Object.keys(headers) : []);
   const addHeaders = (source: RoutingResponseHeaders, keyPrefix: string) => {
     for (const [key, value] of Object.entries(source)) {
-      if (!value) continue;
-      if (isResult && key === "set-cookie") {
-        const incoming = parseSetCookieHeader(value);
-        if (incoming.length === 0) continue;
-        const existing = parseSetCookieHeader(headers[key]);
-        headers[key] =
-          mergeHeadersPriority === "handler"
-            ? [...incoming, ...existing]
-            : [...existing, ...incoming];
-        continue;
-      }
       if (
-        resultHeaderKeys &&
-        mergeHeadersPriority === "handler" &&
-        resultHeaderKeys.has(key)
+        !value ||
+        (isResult && key === "set-cookie") ||
+        handlerKeys.has(key)
       ) {
         continue;
       }
@@ -122,6 +118,18 @@ function applyResponseHeaders(
   };
   addHeaders(middlewareHeaders, isResult ? "" : MIDDLEWARE_HEADER_PREFIX);
   addHeaders(nextConfigHeaders, isResult ? "" : NEXT_CONFIG_HEADER_PREFIX);
+  if (isResult) {
+    const routingCookies = [
+      ...parseSetCookieHeader(middlewareHeaders["set-cookie"]),
+      ...parseSetCookieHeader(nextConfigHeaders["set-cookie"]),
+    ];
+    if (routingCookies.length > 0) {
+      const resultCookies = parseSetCookieHeader(headers["set-cookie"]);
+      headers["set-cookie"] = handlerPriority
+        ? [...routingCookies, ...resultCookies]
+        : [...resultCookies, ...routingCookies];
+    }
+  }
 }
 
 type HeaderRecord = InternalEvent["headers"];

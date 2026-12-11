@@ -521,16 +521,21 @@ describe("routingHandler", () => {
     });
 
     it.each([
-      ["middleware", ["cached=1; Path=/", "mw=1; Path=/"]],
-      ["handler", ["mw=1; Path=/", "cached=1; Path=/"]],
+      ["middleware", ["cached=1; Path=/", "mw=1; Path=/", "cfg=1; Path=/"]],
+      ["handler", ["mw=1; Path=/", "cfg=1; Path=/", "cached=1; Path=/"]],
     ] as const)(
-      "keeps both cached and middleware set-cookie headers on cache-interception hits when headersAndCookiesPriority returns %s",
+      "keeps the cached, middleware, and next.config set-cookie headers on cache-interception hits when headersAndCookiesPriority returns %s",
       async (priority, expectedCookies) => {
         vi.stubGlobal("openNextConfig", {
           dangerous: {
             enableCacheInterception: true,
             headersAndCookiesPriority: () => priority,
           },
+        });
+        configHeaders.push({
+          source: "/(.*)",
+          regex: "^/.*$",
+          headers: [{ key: "Set-Cookie", value: "cfg=1; Path=/" }],
         });
         handleMiddleware.mockImplementation(async (event: InternalEvent) => ({
           ...event,
