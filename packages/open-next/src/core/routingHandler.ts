@@ -124,6 +124,42 @@ function applyResponseHeaders(
   addHeaders(nextConfigHeaders, isResult ? "" : NEXT_CONFIG_HEADER_PREFIX);
 }
 
+type HeaderRecord = InternalEvent["headers"];
+
+/**
+ * Splits the headers of a routed event into the request and response headers.
+ *
+ * The routing adds the middleware and `next.config` response headers to the event with a prefix each (see
+ * `applyResponseHeaders`). As in Next.js, both go on the response but only the middleware headers go on the request:
+ * a `Content-Security-Policy` from `next.config` must not replace the one, holding the script nonce, that the
+ * middleware set on the request.
+ *
+ * @param eventHeaders The headers of the routed event, not modified
+ * @returns The headers to send to Next.js and the headers to set on the response
+ */
+export function splitRoutingHeaders(eventHeaders: HeaderRecord): {
+  requestHeaders: HeaderRecord;
+  responseHeaders: HeaderRecord;
+} {
+  const requestHeaders: HeaderRecord = {};
+  const middlewareHeaders: HeaderRecord = {};
+  const nextConfigHeaders: HeaderRecord = {};
+  for (const [key, value] of Object.entries(eventHeaders)) {
+    if (key.startsWith(MIDDLEWARE_HEADER_PREFIX)) {
+      middlewareHeaders[key.slice(MIDDLEWARE_HEADER_PREFIX_LEN)] = value;
+    } else if (key.startsWith(NEXT_CONFIG_HEADER_PREFIX)) {
+      nextConfigHeaders[key.slice(NEXT_CONFIG_HEADER_PREFIX_LEN)] = value;
+    } else {
+      requestHeaders[key] = value;
+    }
+  }
+  return {
+    requestHeaders: { ...requestHeaders, ...middlewareHeaders },
+    // The routing already dropped the `next.config` headers that must not take precedence.
+    responseHeaders: { ...middlewareHeaders, ...nextConfigHeaders },
+  };
+}
+
 /**
  * Applies routing rules and middleware to an incoming request.
  *
