@@ -9,6 +9,7 @@ import { debug, error } from "../../adapters/logger";
 import { chunk, parseNumberFromEnv } from "../../adapters/util";
 import {
   MAX_DYNAMO_BATCH_WRITE_ITEM_COUNT,
+  MAX_DYNAMO_UNPROCESSED_RETRIES,
   getDynamoBatchWriteCommandConcurrency,
 } from "./constants";
 
@@ -101,6 +102,10 @@ function checkItemsCache(
 /**
  * Fetches uncached tags from DynamoDB via BatchGetItem, populates the items
  * cache (storing null for absent tags), and returns whether any tag matched.
+ *
+ * BatchGetItem can return part of the request in `UnprocessedKeys` under
+ * throttling. Those keys are resent before the result is used, so a tag that
+ * was not processed is not cached as absent.
  */
 async function fetchAndCacheItems(
   uncachedTags: string[],
@@ -108,31 +113,44 @@ async function fetchAndCacheItems(
   compute: (item: any) => boolean,
 ): Promise<boolean> {
   const { CACHE_DYNAMO_TABLE } = process.env;
-  const response = await awsFetch(
-    JSON.stringify({
-      RequestItems: {
-        [CACHE_DYNAMO_TABLE ?? ""]: {
-          Keys: uncachedTags.map((tag) => ({
-            path: { S: buildDynamoKey(tag) },
-            tag: { S: buildDynamoKey(tag) },
-          })),
-        },
-      },
-    }),
-    "query",
-  );
-  if (response.status !== 200) {
-    throw new RecoverableError(
-      `Failed to query dynamo item: ${response.status}`,
-    );
-  }
-  const { Responses } = await response.json();
-  const responseItems: any[] = Responses?.[CACHE_DYNAMO_TABLE ?? ""] ?? [];
+  const tableName = CACHE_DYNAMO_TABLE ?? "";
 
-  // Build a lookup map: DynamoDB key → item
   const responseByKey = new Map<string, any>();
-  for (const item of responseItems) {
-    responseByKey.set(item.tag.S, item);
+  let pendingKeys = uncachedTags.map((tag) => ({
+    path: { S: buildDynamoKey(tag) },
+    tag: { S: buildDynamoKey(tag) },
+  }));
+
+  for (let attempt = 0; ; attempt++) {
+    const response = await awsFetch(
+      JSON.stringify({
+        RequestItems: {
+          [tableName]: { Keys: pendingKeys },
+        },
+      }),
+      "query",
+    );
+    if (response.status !== 200) {
+      throw new RecoverableError(
+        `Failed to query dynamo item: ${response.status}`,
+      );
+    }
+    const { Responses, UnprocessedKeys } = await response.json();
+    const responseItems: any[] = Responses?.[tableName] ?? [];
+
+    // Build a lookup map: DynamoDB key → item
+    for (const item of responseItems) {
+      responseByKey.set(item.tag.S, item);
+    }
+
+    const unprocessed: any[] = UnprocessedKeys?.[tableName]?.Keys ?? [];
+    if (unprocessed.length === 0) break;
+    if (attempt >= MAX_DYNAMO_UNPROCESSED_RETRIES) {
+      throw new RecoverableError(
+        `Failed to query dynamo item: ${unprocessed.length} keys still unprocessed after ${MAX_DYNAMO_UNPROCESSED_RETRIES} retries`,
+      );
+    }
+    pendingKeys = unprocessed;
   }
 
   let hasMatch = false;
@@ -261,16 +279,32 @@ export default {
       for (const paramsChunk of toInsert) {
         await Promise.all(
           paramsChunk.map(async (params) => {
-            const response = await awsFetch(
-              JSON.stringify(params),
-              "batchWrite",
-            );
-            if (response.status !== 200) {
-              throw new RecoverableError(
-                `Failed to batch write dynamo item: ${response.status}`,
+            let pending: any[] = params.RequestItems[CACHE_DYNAMO_TABLE ?? ""];
+            for (let attempt = 0; ; attempt++) {
+              const response = await awsFetch(
+                JSON.stringify({
+                  RequestItems: {
+                    [CACHE_DYNAMO_TABLE ?? ""]: pending,
+                  },
+                }),
+                "batchWrite",
               );
+              if (response.status !== 200) {
+                throw new RecoverableError(
+                  `Failed to batch write dynamo item: ${response.status}`,
+                );
+              }
+              const { UnprocessedItems } = await response.json();
+              const unprocessed: any[] =
+                UnprocessedItems?.[CACHE_DYNAMO_TABLE ?? ""] ?? [];
+              if (unprocessed.length === 0) return;
+              if (attempt >= MAX_DYNAMO_UNPROCESSED_RETRIES) {
+                throw new RecoverableError(
+                  `Failed to batch write dynamo item: ${unprocessed.length} items still unprocessed after ${MAX_DYNAMO_UNPROCESSED_RETRIES} retries`,
+                );
+              }
+              pending = unprocessed;
             }
-            return response;
           }),
         );
       }
