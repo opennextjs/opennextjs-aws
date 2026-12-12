@@ -1,6 +1,13 @@
 /* eslint-disable sonarjs/no-duplicate-string */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { setImmediate } from "node:timers/promises";
+
 import Cache, { SOFT_TAG_PREFIX } from "@opennextjs/aws/adapters/cache.js";
 import type { CacheControl } from "@opennextjs/aws/types/cache.js";
+import {
+  DetachedPromiseRunner,
+  runWithOpenNextRequestContext,
+} from "@opennextjs/aws/utils/promise.js";
 import { RequestCache } from "@opennextjs/aws/utils/requestCache.js";
 import { SharedCacheControls } from "next/dist/server/lib/incremental-cache/shared-cache-controls.external.js";
 import { type Mock, vi } from "vitest";
@@ -1822,6 +1829,67 @@ describe("CacheHandler", () => {
         expect(incrementalCache.set.mock.invocationCallOrder[0]).toBeLessThan(
           tagCache.writeTags.mock.invocationCallOrder[0] as number,
         );
+      });
+
+      it("keeps the invocation alive while a background render saves a page and its tags", async ({
+        onTestFinished,
+      }) => {
+        vi.stubGlobal("__openNextAls", new AsyncLocalStorage());
+        onTestFinished(() => {
+          vi.unstubAllGlobals();
+        });
+
+        // Streaming wrappers keep a separate runner for work passed to waitUntil.
+        const wrapper = new DetachedPromiseRunner();
+        const waitUntil = (promise: Promise<void>) => wrapper.add(promise);
+        const resume = deferredWrite();
+        const pageWrite = deferredWrite();
+        const tagWrite = deferredWrite();
+        let renderFinished = false;
+        incrementalCache.set.mockReturnValueOnce(pageWrite.promise);
+        tagCache.getByPath.mockResolvedValueOnce([]);
+        tagCache.writeTags.mockReturnValueOnce(tagWrite.promise);
+
+        await runWithOpenNextRequestContext(
+          { isISRRevalidation: false, waitUntil },
+          async () => {
+            waitUntil(
+              resume.promise.then(async () => {
+                await cache.set("/products", {
+                  kind: "APP_PAGE",
+                  html: "<p>Updated</p>",
+                  rscData: Buffer.from("rsc"),
+                  status: 200,
+                  headers: { "x-next-cache-tags": "products" },
+                });
+                renderFinished = true;
+              }),
+            );
+          },
+        );
+
+        // The request has drained. Only the wrapper can retain the new write.
+        const invocationEnded = vi.fn();
+        const invocation = wrapper.await().then(invocationEnded);
+        resume.resolve();
+        try {
+          await setImmediate();
+          expect(incrementalCache.set).toHaveBeenCalledOnce();
+          expect(renderFinished).toBe(true);
+          expect(tagCache.writeTags).not.toHaveBeenCalled();
+          expect(invocationEnded).not.toHaveBeenCalled();
+
+          pageWrite.resolve();
+          await setImmediate();
+          expect(tagCache.writeTags).toHaveBeenCalledWith([
+            { path: "/products", tag: "products", revalidatedAt: 1 },
+          ]);
+          expect(invocationEnded).not.toHaveBeenCalled();
+        } finally {
+          pageWrite.resolve();
+          tagWrite.resolve();
+          await invocation;
+        }
       });
 
       it("Should await FETCH writes and register them as detached work", async () => {

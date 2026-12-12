@@ -441,11 +441,13 @@ export default class Cache {
     const store = globalThis.__openNextAls.getStore();
     const writePromise = this.writeCache(key, data, ctx);
 
-    // Next.js ignores some cache handler results and does not reliably retain
-    // FETCH writes created during a Server Action Flight render. Register every
-    // write with the request runner before preserving FETCH's awaited behavior.
-    if (store !== undefined) {
-      store.pendingPromiseRunner.add(writePromise);
+    // A background render can start a write after the request runner has drained.
+    // Register FETCH writes too, since Next.js can ignore the returned promise
+    // during a Server Action Flight render.
+    if (store?.waitUntil) {
+      store.waitUntil(writePromise);
+    } else {
+      store?.pendingPromiseRunner.add(writePromise);
     }
     if (data?.kind === "FETCH" || store === undefined) {
       await writePromise;
