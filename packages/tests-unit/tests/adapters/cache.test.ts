@@ -1831,7 +1831,7 @@ describe("CacheHandler", () => {
         );
       });
 
-      it("keeps the invocation alive while a background render saves a page", async ({
+      it("keeps the invocation alive while a background render saves a page and its tags", async ({
         onTestFinished,
       }) => {
         vi.stubGlobal("__openNextAls", new AsyncLocalStorage());
@@ -1843,10 +1843,12 @@ describe("CacheHandler", () => {
         const wrapper = new DetachedPromiseRunner();
         const waitUntil = (promise: Promise<void>) => wrapper.add(promise);
         const resume = deferredWrite();
-        const write = deferredWrite();
-        const events: string[] = [];
-        incrementalCache.set.mockReturnValueOnce(write.promise);
+        const pageWrite = deferredWrite();
+        const tagWrite = deferredWrite();
+        let renderFinished = false;
+        incrementalCache.set.mockReturnValueOnce(pageWrite.promise);
         tagCache.getByPath.mockResolvedValueOnce([]);
+        tagCache.writeTags.mockReturnValueOnce(tagWrite.promise);
 
         await runWithOpenNextRequestContext(
           { isISRRevalidation: false, waitUntil },
@@ -1860,28 +1862,34 @@ describe("CacheHandler", () => {
                   status: 200,
                   headers: { "x-next-cache-tags": "products" },
                 });
-                events.push("render finished");
+                renderFinished = true;
               }),
             );
           },
         );
 
         // The request has drained. Only the wrapper can retain the new write.
-        const invocation = wrapper
-          .await()
-          .then(() => events.push("invocation ended"));
+        const invocationEnded = vi.fn();
+        const invocation = wrapper.await().then(invocationEnded);
         resume.resolve();
         try {
           await setImmediate();
           expect(incrementalCache.set).toHaveBeenCalledOnce();
-          expect(events).toEqual(["render finished"]);
+          expect(renderFinished).toBe(true);
+          expect(tagCache.writeTags).not.toHaveBeenCalled();
+          expect(invocationEnded).not.toHaveBeenCalled();
+
+          pageWrite.resolve();
+          await setImmediate();
+          expect(tagCache.writeTags).toHaveBeenCalledWith([
+            { path: "/products", tag: "products", revalidatedAt: 1 },
+          ]);
+          expect(invocationEnded).not.toHaveBeenCalled();
         } finally {
-          write.resolve();
+          pageWrite.resolve();
+          tagWrite.resolve();
           await invocation;
         }
-        expect(tagCache.writeTags).toHaveBeenCalledWith([
-          { path: "/products", tag: "products", revalidatedAt: 1 },
-        ]);
       });
 
       it("Should await FETCH writes and register them as detached work", async () => {
