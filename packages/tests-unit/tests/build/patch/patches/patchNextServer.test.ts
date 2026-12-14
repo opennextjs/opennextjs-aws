@@ -1165,7 +1165,7 @@ _routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContext
   });
 
   describe("aliasRouterServerContextRule", () => {
-    // Next 16.x
+    // Next 15.4.2+ and 16.x
     const routerServerContextCode = `
 class NextNodeServer extends _baseserver.default {
     constructor(options){
@@ -1237,7 +1237,8 @@ class NextNodeServer extends _baseserver.default {
       ).toHaveLength(0);
     });
 
-    it("should alias the router server context on Next 15.4", () => {
+    it("should alias the router server context on Next 15.4.1", () => {
+      // 15.4.1 checks the registration directly instead of using `existingServerContext`
       const next154Code = `
 const relativeProjectDir = (0, _path.relative)(process.cwd(), this.dir);
 if (!_routerservercontext.routerServerGlobal[_routerservercontext.RouterServerContextSymbol][relativeProjectDir]) {
