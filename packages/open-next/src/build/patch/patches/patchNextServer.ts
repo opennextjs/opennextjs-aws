@@ -75,7 +75,9 @@ fix:
  * `process.chdir` can not guarantee on every runtime.
  *
  * Without the context, Pages Router `notFound` results render a bare `This page could not be found`
- * body instead of the app's 404 page, and `nxtP` prefixed query params override the route params.
+ * body instead of the app's 404 page. On Next versions that skip the query normalization when
+ * `isWrappedByNextServer` is set (late 15.5.x, 16.3+), `nxtP` prefixed query params also override the
+ * route params.
  *
  * The context object is aliased rather than registered under `""` because API routes (Next 15.5+)
  * read it under the `relativeProjectDir` request meta set by `runApi`. Both keys share the same
