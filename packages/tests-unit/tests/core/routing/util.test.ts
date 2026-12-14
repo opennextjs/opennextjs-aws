@@ -693,7 +693,13 @@ describe("fixCacheHeaderForHtmlPages", () => {
   it("should not add cache-control header for non html page", () => {
     const headers: Record<string, string> = {};
 
-    fixCacheHeaderForHtmlPages("/not-html-page", headers);
+    fixCacheHeaderForHtmlPages(
+      {
+        rawPath: "/not-html-page",
+        headers: {},
+      },
+      headers,
+    );
 
     expect(headers).not.toHaveProperty("cache-control");
   });
@@ -741,6 +747,195 @@ describe("fixCacheHeaderForHtmlPages", () => {
     expect(headers["cache-control"]).toBe(
       "public, max-age=0, s-maxage=31536000, must-revalidate",
     );
+  });
+
+  describe.each([
+    {
+      name: "trailingSlash: false",
+      nextConfig: { trailingSlash: false },
+      trailingSlashes: [false],
+    },
+    {
+      name: "trailingSlash: true",
+      nextConfig: { trailingSlash: true },
+      trailingSlashes: [true],
+    },
+    {
+      name: "skipTrailingSlashRedirect: true",
+      nextConfig: { skipTrailingSlashRedirect: true },
+      trailingSlashes: [false, true],
+    },
+  ])("with $name", ({ nextConfig, trailingSlashes }) => {
+    describe.each([
+      { basePath: "", name: "without basePath" },
+      { basePath: "/base", name: "with basePath" },
+    ])("$name", ({ basePath }) => {
+      const htmlPageCacheControl =
+        "public, max-age=0, s-maxage=31536000, must-revalidate";
+      const errorCacheControl =
+        "private, no-cache, no-store, max-age=0, must-revalidate";
+
+      /**
+       * Returns the path of a request as served for the trailing slash config.
+       *
+       * @param path The path, without the basePath
+       * @param trailingSlash Whether the path ends with a slash
+       * @returns The path, with the basePath
+       */
+      function toRawPath(path: string, trailingSlash: boolean) {
+        const rawPath = `${basePath}${path === "/" ? "" : path}` || "/";
+        return trailingSlash && !rawPath.endsWith("/")
+          ? `${rawPath}/`
+          : rawPath;
+      }
+
+      /**
+       * Returns the cache-control header set for a request.
+       *
+       * @param rawPath The path of the request
+       * @param requestHeaders The headers of the request
+       * @returns The cache-control header, `undefined` when not set
+       */
+      function getCacheControl(
+        rawPath: string,
+        requestHeaders: Record<string, string> = {},
+      ) {
+        const headers: Record<string, string> = {};
+        fixCacheHeaderForHtmlPages(
+          { rawPath, cookies: {}, headers: requestHeaders } as any,
+          headers,
+        );
+        return headers["cache-control"];
+      }
+
+      beforeEach(() => {
+        Object.assign(config.NextConfig, nextConfig, { basePath });
+      });
+
+      afterEach(() => {
+        Object.assign(config.NextConfig, {
+          basePath: "",
+          i18n: undefined,
+          trailingSlash: undefined,
+          skipTrailingSlashRedirect: undefined,
+        });
+      });
+
+      it.each(trailingSlashes)(
+        "should set cache-control header for the home page (trailing slash: %s)",
+        (trailingSlash) => {
+          config.HtmlPages.push("/");
+
+          expect(getCacheControl(toRawPath("/", trailingSlash))).toBe(
+            htmlPageCacheControl,
+          );
+        },
+      );
+
+      it.each(trailingSlashes)(
+        "should set cache-control header for a nested page (trailing slash: %s)",
+        (trailingSlash) => {
+          config.HtmlPages.push("/blog/post");
+
+          expect(getCacheControl(toRawPath("/blog/post", trailingSlash))).toBe(
+            htmlPageCacheControl,
+          );
+        },
+      );
+
+      it.each(trailingSlashes)(
+        "should not set cache-control header for a non html page (trailing slash: %s)",
+        (trailingSlash) => {
+          config.HtmlPages.push("/blog/post");
+
+          expect(
+            getCacheControl(toRawPath("/blog/other", trailingSlash)),
+          ).toBeUndefined();
+        },
+      );
+
+      it.each(trailingSlashes)(
+        "should not set cache-control header for a prefetch request (trailing slash: %s)",
+        (trailingSlash) => {
+          config.HtmlPages.push("/blog/post");
+
+          expect(
+            getCacheControl(toRawPath("/blog/post", trailingSlash), {
+              "x-middleware-prefetch": "1",
+            }),
+          ).toBeUndefined();
+        },
+      );
+
+      it.each(trailingSlashes)(
+        "should set cache-control header for the error pages requested directly (trailing slash: %s)",
+        (trailingSlash) => {
+          config.HtmlPages.push("/404", "/500");
+
+          expect(getCacheControl(toRawPath("/404", trailingSlash))).toBe(
+            errorCacheControl,
+          );
+          expect(getCacheControl(toRawPath("/500", trailingSlash))).toBe(
+            errorCacheControl,
+          );
+        },
+      );
+
+      it.each(trailingSlashes)(
+        "should set cache-control header for the localized home page (trailing slash: %s)",
+        (trailingSlash) => {
+          config.NextConfig.i18n = {
+            defaultLocale: "en",
+            locales: ["en", "fr"],
+          };
+          config.HtmlPages.push("/en", "/fr");
+
+          expect(getCacheControl(toRawPath("/", trailingSlash))).toBe(
+            htmlPageCacheControl,
+          );
+          expect(getCacheControl(toRawPath("/fr", trailingSlash))).toBe(
+            htmlPageCacheControl,
+          );
+        },
+      );
+
+      it.each(trailingSlashes)(
+        "should set cache-control header for a localized nested page (trailing slash: %s)",
+        (trailingSlash) => {
+          config.NextConfig.i18n = {
+            defaultLocale: "en",
+            locales: ["en", "fr"],
+          };
+          config.HtmlPages.push("/en/blog/post", "/fr/blog/post");
+
+          expect(getCacheControl(toRawPath("/blog/post", trailingSlash))).toBe(
+            htmlPageCacheControl,
+          );
+          expect(
+            getCacheControl(toRawPath("/fr/blog/post", trailingSlash)),
+          ).toBe(htmlPageCacheControl);
+          expect(
+            getCacheControl(toRawPath("/fr/blog/other", trailingSlash)),
+          ).toBeUndefined();
+        },
+      );
+
+      if (basePath) {
+        it.each(trailingSlashes)(
+          "should not set cache-control header for a page outside of the basePath (trailing slash: %s)",
+          (trailingSlash) => {
+            config.HtmlPages.push("/", "/blog/post");
+            const suffix = trailingSlash ? "/" : "";
+
+            expect(getCacheControl(`/blog/post${suffix}`)).toBeUndefined();
+            expect(getCacheControl(`/based${suffix}`)).toBeUndefined();
+            expect(
+              getCacheControl(`/based/blog/post${suffix}`),
+            ).toBeUndefined();
+          },
+        );
+      }
+    });
   });
 });
 

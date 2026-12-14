@@ -314,6 +314,33 @@ export function convertBodyToReadableStream(
 }
 
 /**
+ * Returns the path of a request as listed in `HtmlPages`.
+ *
+ * `HtmlPages` are the pages manifest keys of the HTML pages: localized when i18n is configured,
+ * without the basePath and without a trailing slash (except for `/`).
+ *
+ * @param internalEvent The request
+ * @returns The localized path without basePath nor trailing slash,
+ *   `undefined` when the path is outside of the basePath
+ */
+function getHtmlPagePath(internalEvent: InternalEvent): string | undefined {
+  const localizedPath = localizePath(internalEvent);
+  const path = removeBasePath(localizedPath);
+  if (NextConfig.basePath && path === localizedPath) {
+    return undefined;
+  }
+  // The canonical path has a trailing slash with `trailingSlash`,
+  // and both forms are served with `skipTrailingSlashRedirect`
+  return path !== "/" && path.endsWith("/") ? path.slice(0, -1) : path;
+}
+
+/**
+ * Sets the cache-control header for fully static HTML pages and error pages.
+ *
+ * HTML pages are cached by the CDN while error pages (`/404` and `/500`) must not be cached.
+ *
+ * @param internalEvent The request
+ * @param headers The response headers, updated in place
  *
  * @__PURE__
  */
@@ -321,7 +348,7 @@ export function fixCacheHeaderForHtmlPages(
   internalEvent: InternalEvent,
   headers: OutgoingHttpHeaders,
 ) {
-  // We don't want to cache error pages
+  // We don't want to cache error pages, requests rewritten to them have no basePath
   if (internalEvent.rawPath === "/404" || internalEvent.rawPath === "/500") {
     fixCacheControlForError(
       headers,
@@ -329,12 +356,20 @@ export function fixCacheHeaderForHtmlPages(
     );
     return;
   }
-  const localizedPath = localizePath(internalEvent);
+  const path = getHtmlPagePath(internalEvent);
+  if (path === undefined) {
+    return;
+  }
+  // Error pages requested directly, e.g. `<basePath>/404`
+  if (path === "/404" || path === "/500") {
+    fixCacheControlForError(headers, path === "/404" ? 404 : 500);
+    return;
+  }
   // WORKAROUND: `NextServer` does not set cache headers for HTML pages
   // https://opennext.js.org/aws/v2/advanced/workaround#workaround-nextserver-does-not-set-cache-headers-for-html-pages
   // Requests containing an `x-middleware-prefetch` header must not be cached
   if (
-    HtmlPages.includes(localizedPath) &&
+    HtmlPages.includes(path) &&
     !internalEvent.headers["x-middleware-prefetch"]
   ) {
     headers[CACHE_CONTROL_HEADER] =
