@@ -80,6 +80,11 @@ fix:
  * The context object is aliased rather than registered under `""` because API routes (Next 15.5+)
  * read it under the `relativeProjectDir` request meta set by `runApi`. Both keys share the same
  * object, so the properties set after the registration apply to both.
+ *
+ * Note: the build-time `relativeProjectDir` is `path.relative(process.cwd(), projectDir)` when
+ * running `next build`. It is `""` when the build runs from the app directory (the default
+ * OpenNext flow) but not with a custom `buildCommand` such as `next build apps/web`, which this
+ * patch does not support.
  */
 export const aliasRouterServerContextRule = `
 rule:
