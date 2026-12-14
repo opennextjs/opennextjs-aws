@@ -25,8 +25,12 @@ import { createRevalidate } from "./revalidate.js";
 overrideNextjsRequireHooks(NextConfig);
 applyNextjsRequireHooksOverride();
 //#endOverride
+// Runtimes that can not resolve files at runtime (e.g. Cloudflare Workers)
+// replace this block to provide their own paths.
+//#override cacheHandlerPaths
 const cacheHandlerPath = require.resolve("./cache.cjs");
 const composableCacheHandlerPath = require.resolve("./composable-cache.cjs");
+//#endOverride
 // @ts-ignore
 const nextServer = new NextServer.default({
   //#override requestHandlerHost

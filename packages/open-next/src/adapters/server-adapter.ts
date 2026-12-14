@@ -22,5 +22,9 @@ export const handler = await createMainHandler();
 function setNextjsServerWorkingDirectory() {
   // WORKAROUND: Set `NextServer` working directory (AWS specific)
   // See https://opennext.js.org/aws/v2/advanced/workaround#workaround-set-nextserver-working-directory-aws-specific
+  // Runtimes that do not support `process.chdir` (e.g. Cloudflare Workers)
+  // delete this block.
+  //#override setNextjsServerWorkingDirectory
   process.chdir(__dirname);
+  //#endOverride
 }
