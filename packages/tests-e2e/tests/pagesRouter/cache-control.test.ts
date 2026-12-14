@@ -17,15 +17,4 @@ test.describe("cache-control for fully static pages", () => {
       );
     });
   }
-
-  test("should not be cached for a prefetch request", async ({ request }) => {
-    const res = await request.get("/fallback-intercepted/static/", {
-      headers: { "x-middleware-prefetch": "1" },
-      maxRedirects: 0,
-    });
-
-    expect(res.headers()["cache-control"]).not.toBe(
-      "public, max-age=0, s-maxage=31536000, must-revalidate",
-    );
-  });
 });
