@@ -75,9 +75,13 @@ describe.each(
       expect(
         applyRule(aliasRouterServerContextRule, parseCode(code)).matches,
       ).toHaveLength(1);
-      expect(patchCode(code, aliasRouterServerContextRule)).toMatch(
+      const patched = patchCode(code, aliasRouterServerContextRule);
+      expect(patched).toMatch(
         /\}\s*[\w$.]+\[[\w$.]+\]\[""\] = [\w$.]+\[[\w$.]+\]\[relativeProjectDir\];/,
       );
+      expect(
+        applyRule(aliasRouterServerContextRule, parseCode(patched)).matches,
+      ).toHaveLength(0);
     });
   });
 });

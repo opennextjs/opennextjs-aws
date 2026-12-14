@@ -1227,6 +1227,16 @@ class NextNodeServer extends _baseserver.default {
       `);
     });
 
+    it("should only patch once", () => {
+      const patched = patchCode(
+        routerServerContextCode,
+        aliasRouterServerContextRule,
+      );
+      expect(
+        applyRule(aliasRouterServerContextRule, parseCode(patched)).matches,
+      ).toHaveLength(0);
+    });
+
     it("should alias the router server context on Next 15.4", () => {
       const next154Code = `
 const relativeProjectDir = (0, _path.relative)(process.cwd(), this.dir);

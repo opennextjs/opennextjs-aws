@@ -87,6 +87,9 @@ rule:
     if ($COND) {
       $CONTEXTS[relativeProjectDir] = $CONTEXT;
     }
+  not:
+    precedes:
+      pattern: $CONTEXTS[""] = $_;
 fix: |-
   if ($COND) {
     $CONTEXTS[relativeProjectDir] = $CONTEXT;
