@@ -3,7 +3,9 @@ import {
   PrerenderManifest,
   RoutesManifest,
 } from "@opennextjs/aws/adapters/config/index.js";
-import routingHandler from "@opennextjs/aws/core/routingHandler.js";
+import routingHandler, {
+  splitRoutingHeaders,
+} from "@opennextjs/aws/core/routingHandler.js";
 import type {
   InternalEvent,
   InternalResult,
@@ -477,6 +479,174 @@ describe("routingHandler", () => {
         )) as InternalResult;
 
         expect(result.headers).toEqual({
+          "x-both": expected,
+          "x-config-only": "next.config",
+          "x-middleware-only": "middleware",
+        });
+      },
+    );
+
+    it("keeps cached headers when headersAndCookiesPriority returns handler", async () => {
+      vi.stubGlobal("openNextConfig", {
+        dangerous: {
+          enableCacheInterception: true,
+          headersAndCookiesPriority: () => "handler",
+        },
+      });
+      cacheInterceptor.mockImplementation(async () => ({
+        type: "core",
+        statusCode: 200,
+        headers: {
+          "content-security-policy": "script-src 'sha256-abc'",
+          "x-config-only": "cached",
+          "x-both": "cached",
+        },
+        body: new ReadableStream(),
+        isBase64Encoded: false,
+      }));
+
+      const result = (await routingHandler(
+        createEvent("/catalog/new/alpha/a"),
+        {},
+      )) as InternalResult;
+
+      expect(result.headers).toMatchInlineSnapshot(`
+        {
+          "content-security-policy": "script-src 'sha256-abc'",
+          "x-both": "cached",
+          "x-config-only": "cached",
+          "x-middleware-only": "middleware",
+        }
+      `);
+    });
+
+    // Like the other headers, the `next.config` cookies replace the middleware ones unless
+    // `middlewareHeadersOverrideNextConfigHeaders` is set. The result is merged with the cached cookies.
+    it.each([
+      ["middleware", false, ["cached=1; Path=/", "cfg=1; Path=/"]],
+      ["handler", false, ["cfg=1; Path=/", "cached=1; Path=/"]],
+      ["middleware", true, ["cached=1; Path=/", "mw=1; Path=/"]],
+      ["handler", true, ["mw=1; Path=/", "cached=1; Path=/"]],
+    ] as const)(
+      "merges the cached and routing set-cookie headers on cache-interception hits when headersAndCookiesPriority returns %s (middleware override: %s)",
+      async (priority, override, expectedCookies) => {
+        vi.stubGlobal("openNextConfig", {
+          dangerous: {
+            enableCacheInterception: true,
+            headersAndCookiesPriority: () => priority,
+            middlewareHeadersOverrideNextConfigHeaders: override,
+          },
+        });
+        configHeaders.push({
+          source: "/(.*)",
+          regex: "^/.*$",
+          headers: [{ key: "Set-Cookie", value: "cfg=1; Path=/" }],
+        });
+        handleMiddleware.mockImplementation(async (event: InternalEvent) => ({
+          ...event,
+          responseHeaders: {
+            "set-cookie": ["mw=1; Path=/"],
+          },
+        }));
+        cacheInterceptor.mockImplementation(async () => ({
+          type: "core",
+          statusCode: 200,
+          headers: {
+            "set-cookie": "cached=1; Path=/",
+          },
+          body: new ReadableStream(),
+          isBase64Encoded: false,
+        }));
+
+        const result = (await routingHandler(
+          createEvent("/catalog/new/alpha/a"),
+          {},
+        )) as InternalResult;
+
+        expect(result.headers["set-cookie"]).toEqual(expectedCookies);
+      },
+    );
+
+    it("passes the request headers with the middleware response headers to headersAndCookiesPriority on cache-interception hits", async () => {
+      const headersAndCookiesPriority = vi.fn((event: InternalEvent) =>
+        event.headers["x-headers-priority"] === "handler"
+          ? "handler"
+          : "middleware",
+      );
+      vi.stubGlobal("openNextConfig", {
+        dangerous: {
+          enableCacheInterception: true,
+          headersAndCookiesPriority,
+        },
+      });
+      handleMiddleware.mockImplementation(async (event: InternalEvent) => ({
+        ...event,
+        responseHeaders: {
+          "x-both": "middleware",
+          "x-headers-priority": "handler",
+        },
+      }));
+      cacheInterceptor.mockImplementation(async () => ({
+        type: "core",
+        statusCode: 200,
+        headers: { "x-both": "cached" },
+        body: new ReadableStream(),
+        isBase64Encoded: false,
+      }));
+
+      const result = (await routingHandler(
+        {
+          ...createEvent("/catalog/new/alpha/a"),
+          headers: { "x-client": "client" },
+        },
+        {},
+      )) as InternalResult;
+
+      // Same headers as the event the server path passes (see `splitRoutingHeaders`):
+      // no `next.config` headers and no prefixed headers.
+      expect(headersAndCookiesPriority).toHaveBeenCalledTimes(1);
+      expect(headersAndCookiesPriority.mock.calls[0][0].headers).toEqual({
+        "x-client": "client",
+        "x-both": "middleware",
+        "x-headers-priority": "handler",
+      });
+      expect(result.headers).toEqual({
+        "x-both": "cached",
+        "x-config-only": "next.config",
+        "x-headers-priority": "handler",
+      });
+    });
+
+    it.each([
+      [false, "next.config"],
+      [true, "middleware"],
+    ])(
+      "keeps next.config vs middleware precedence for headers absent from the cached entry when headersAndCookiesPriority returns handler (middleware override: %s)",
+      async (override, expected) => {
+        vi.stubGlobal("openNextConfig", {
+          dangerous: {
+            enableCacheInterception: true,
+            headersAndCookiesPriority: () => "handler",
+            middlewareHeadersOverrideNextConfigHeaders: override,
+          },
+        });
+        cacheInterceptor.mockImplementation(async () => ({
+          type: "core",
+          statusCode: 200,
+          headers: {
+            "content-security-policy": "script-src 'sha256-abc'",
+          },
+          body: new ReadableStream(),
+          isBase64Encoded: false,
+        }));
+
+        const result = (await routingHandler(
+          createEvent("/catalog/new/alpha/a"),
+          {},
+        )) as InternalResult;
+
+        expect(result.headers).toEqual({
+          "content-security-policy": "script-src 'sha256-abc'",
           "x-both": expected,
           "x-config-only": "next.config",
           "x-middleware-only": "middleware",
@@ -979,5 +1149,67 @@ describe("routingHandler", () => {
     } finally {
       RoutesManifest.rewrites.fallback.length = 0;
     }
+  });
+});
+
+describe("splitRoutingHeaders", () => {
+  it("does not let a next.config header overwrite the request header of the same name", () => {
+    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
+      "content-security-policy": "script-src 'nonce-abc' 'strict-dynamic'",
+      "x-opennext-next-config-response-content-security-policy":
+        "frame-ancestors 'none'",
+    });
+
+    expect(responseHeaders).toEqual({
+      "content-security-policy": "frame-ancestors 'none'",
+    });
+    expect(requestHeaders).toEqual({
+      "content-security-policy": "script-src 'nonce-abc' 'strict-dynamic'",
+    });
+  });
+
+  it("copies a middleware response header onto the request headers", () => {
+    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
+      "x-foo": "from the client",
+      "x-middleware-response-x-foo": "from the middleware",
+    });
+
+    expect(responseHeaders).toEqual({ "x-foo": "from the middleware" });
+    expect(requestHeaders).toEqual({ "x-foo": "from the middleware" });
+  });
+
+  it("gives the response the next.config value and the request the middleware value when both are set", () => {
+    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
+      "x-opennext-next-config-response-x-foo": "next.config",
+      "x-middleware-response-x-foo": "middleware",
+    });
+
+    expect(responseHeaders).toEqual({ "x-foo": "next.config" });
+    expect(requestHeaders).toEqual({ "x-foo": "middleware" });
+  });
+
+  it("keeps headers without a prefix on the request only", () => {
+    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
+      "content-type": "text/html",
+    });
+
+    expect(responseHeaders).toEqual({});
+    expect(requestHeaders).toEqual({ "content-type": "text/html" });
+  });
+
+  it("does not modify the event headers", () => {
+    const eventHeaders: Record<string, string | string[]> = {
+      "x-foo": "from the client",
+      "x-middleware-response-x-foo": "middleware",
+      "x-opennext-next-config-response-x-bar": "next.config",
+    };
+
+    splitRoutingHeaders(eventHeaders);
+
+    expect(eventHeaders).toEqual({
+      "x-foo": "from the client",
+      "x-middleware-response-x-foo": "middleware",
+      "x-opennext-next-config-response-x-bar": "next.config",
+    });
   });
 });
