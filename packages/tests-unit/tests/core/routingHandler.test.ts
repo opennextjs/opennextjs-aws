@@ -400,12 +400,19 @@ describe("routingHandler", () => {
     }
   });
 
-  it.each(["/foo/%252e%252e/catalog/new/alpha/a", "/foo/..%2fcatalog/x"])(
+  it.each([
+    [
+      "/foo/%252e%252e/catalog/new/alpha/a",
+      "/foo/%252e%252e/catalog/new/alpha/a",
+    ],
+    // The escapes that stay encoded are uppercased
+    ["/foo/..%2fcatalog/x", "/foo/..%2Fcatalog/x"],
+  ])(
     "keeps encoded paths that are not dot segments: %s",
-    async (rawPath) => {
+    async (rawPath, expected) => {
       await routingHandler(createEvent(rawPath), {});
 
-      expect(handleMiddleware.mock.calls[0][0].rawPath).toBe(rawPath);
+      expect(handleMiddleware.mock.calls[0][0].rawPath).toBe(expected);
     },
   );
 
@@ -486,6 +493,159 @@ describe("routingHandler", () => {
     );
 
     expect(result).toBe(response);
+  });
+
+  describe("percent-encoded unreserved characters", () => {
+    it.each([
+      "/c%61talog/new/alpha/a",
+      "/%63%61%74%61%6C%6F%67/new/alpha/a",
+      "/catalog/n%65w/alph%61/%61",
+      "/catalog/new/alpha/a",
+    ])("routes %s as the decoded pathname", async (rawPath) => {
+      const result = (await routingHandler(
+        createEvent(rawPath),
+        {},
+      )) as RoutingResult;
+
+      // The middleware and the routes must all handle the same pathname
+      expect(handleMiddleware.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          rawPath: "/catalog/new/alpha/a",
+          url: "https://on/catalog/new/alpha/a",
+        }),
+      );
+      expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/a");
+      expect(result.internalEvent.url).toBe("https://on/catalog/new/alpha/a");
+      expect(result.initialURL).toBe("https://on/catalog/new/alpha/a");
+      expect(result.resolvedRoutes).toEqual([
+        { route: "/catalog/[group]/[category]/[item]", type: "app" },
+        { route: "/catalog/[...slug]", type: "app" },
+      ]);
+    });
+
+    it("does not decode the query string", async () => {
+      const result = (await routingHandler(
+        createEvent(
+          "/c%61talog/new/alpha/a",
+          "https://on/c%61talog/new/alpha/a?q=%61&path=/c%61talog",
+        ),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.url).toBe(
+        "https://on/catalog/new/alpha/a?q=%61&path=/c%61talog",
+      );
+    });
+
+    it.each([
+      // An encoded path delimiter does not create a segment
+      "/catalog/new/alpha%2Fa",
+      // An encoded `%` is not decoded twice
+      "/catalog/new/alpha/%2561",
+      // Reserved characters
+      "/catalog/new/alpha/%40a%2B",
+      // Characters that can not be in a pathname
+      "/catalog/new/alpha/%20%C3%A9",
+    ])("routes %s as received", async (rawPath) => {
+      const event = createEvent(rawPath);
+
+      const result = (await routingHandler(event, {})) as RoutingResult;
+
+      expect(handleMiddleware.mock.calls[0][0]).toBe(event);
+      expect(result.internalEvent.rawPath).toBe(rawPath);
+      expect(result.internalEvent.url).toBe(`https://on${rawPath}`);
+    });
+
+    it.each(["/catalog/new/alpha/%c3%a9", "/c%61talog/new/alpha/%C3%a9"])(
+      "routes %s with the escapes that stay encoded uppercased",
+      async (rawPath) => {
+        const result = (await routingHandler(
+          createEvent(rawPath),
+          {},
+        )) as RoutingResult;
+
+        expect(handleMiddleware.mock.calls[0][0]).toEqual(
+          expect.objectContaining({
+            rawPath: "/catalog/new/alpha/%C3%A9",
+            url: "https://on/catalog/new/alpha/%C3%A9",
+          }),
+        );
+        expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/%C3%A9");
+      },
+    );
+
+    it.each(["/c%61talog/new/alpha/%ZZ", "/c%61talog/new/alpha/%"])(
+      "routes the malformed pathname %s as received",
+      async (rawPath) => {
+        const event = createEvent(rawPath);
+
+        const result = (await routingHandler(event, {})) as RoutingResult;
+
+        expect(handleMiddleware.mock.calls[0][0]).toBe(event);
+        // No route matches the pathname as received
+        expect(result.internalEvent.rawPath).toBe("/404");
+        expect(result.resolvedRoutes).toEqual([]);
+      },
+    );
+
+    it("does not modify the incoming event", async () => {
+      const event = createEvent("/c%61talog/new/alpha/a");
+
+      await routingHandler(event, {});
+
+      expect(event.rawPath).toBe("/c%61talog/new/alpha/a");
+      expect(event.url).toBe("https://on/c%61talog/new/alpha/a");
+    });
+
+    it("uses the decoded URL pathname as the rawPath", async () => {
+      const result = (await routingHandler(
+        createEvent(
+          "/c%61talog/new/alpha/a",
+          "https://on/catalog/n%65w/alpha/a",
+        ),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/a");
+      expect(result.internalEvent.url).toBe("https://on/catalog/new/alpha/a");
+    });
+
+    it("handles an encoded data request as a data request", async () => {
+      await routingHandler(
+        createEvent("/_next/d%61ta/build-id/c%61talog/new/alpha/a%2Ejson"),
+        {},
+      );
+
+      expect(handleMiddleware.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          rawPath: "/catalog/new/alpha/a",
+          query: expect.objectContaining({ __nextDataReq: "1" }),
+        }),
+      );
+    });
+
+    it("applies the `next.config` headers of the decoded pathname", async () => {
+      configHeaders.push({
+        source: "/catalog/:path*",
+        regex: "^/catalog(?:/(.*))?$",
+        headers: [{ key: "x-catalog", value: "1" }],
+      });
+
+      try {
+        const result = (await routingHandler(
+          createEvent("/c%61talog/new/alpha/a"),
+          {},
+        )) as RoutingResult;
+
+        expect(result.internalEvent.headers).toEqual(
+          expect.objectContaining({
+            "x-opennext-next-config-response-x-catalog": "1",
+          }),
+        );
+      } finally {
+        configHeaders.length = 0;
+      }
+    });
   });
 
   describe("next.config and middleware response headers", () => {

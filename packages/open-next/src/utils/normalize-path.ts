@@ -72,6 +72,37 @@ export function decodePathParams(pathname: string): string {
     .join("/");
 }
 
+// The unreserved characters of RFC 3986.
+const UNRESERVED_CHAR_REGEX = /^[A-Za-z0-9\-._~]$/;
+
+/**
+ * Normalizes the percent-encoding of a pathname.
+ *
+ * Equivalent pathnames are normalized to the same pathname (see https://datatracker.ietf.org/doc/html/rfc3986#section-6.2.2):
+ * - the encoded unreserved characters are decoded, e.g. `/docs/s%65cret` -> `/docs/secret`,
+ * - the other escapes are uppercased, e.g. `/caf%c3%a9` -> `/caf%C3%A9`.
+ *
+ * The other escapes are not decoded:
+ * - the reserved characters (e.g. `%2F`, `%3F`, `%40`), decoding them can change the meaning of the pathname,
+ * - `%25`, decoding it could create an escape (`%2561` would become `%61`),
+ * - the characters that can not be in a pathname (e.g. `%20`, `%C3%A9`).
+ *
+ * A pathname with a `%` that does not start an escape is returned as is:
+ * decoding the escapes that follow could create an escape (`%%361` would become `%61`).
+ *
+ * @param pathname The percent-encoded pathname
+ * @returns The pathname with its unreserved characters decoded and its other escapes uppercased
+ */
+export function normalizePathEncoding(pathname: string): string {
+  if (/%(?![0-9a-f]{2})/i.test(pathname)) {
+    return pathname;
+  }
+  return pathname.replace(/%[0-9a-f]{2}/gi, (sequence) => {
+    const char = String.fromCharCode(Number.parseInt(sequence.slice(1), 16));
+    return UNRESERVED_CHAR_REGEX.test(char) ? char : sequence.toUpperCase();
+  });
+}
+
 export function getMonorepoRelativePath(relativePath = "../.."): string {
   return path.join(
     globalThis.monorepoPackagePath

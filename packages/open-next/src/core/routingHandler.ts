@@ -21,6 +21,7 @@ import {
   NO_STORE_CACHE_CONTROL,
   resolveCacheControl,
 } from "../utils/cacheHeaders";
+import { normalizePathEncoding } from "../utils/normalize-path";
 import { emptyReadableStream } from "../utils/stream";
 import { cacheInterceptor } from "./routing/cacheInterceptor";
 import { getRequestLocale } from "./routing/i18n";
@@ -202,6 +203,8 @@ function getMergeHeadersPriority(
 /**
  * Applies routing rules and middleware to an incoming request.
  *
+ * The pathname is normalized first: dot segments are resolved, the percent-encoded unreserved
+ * characters are decoded (e.g. `%61` -> `a`) and the other escapes are uppercased (e.g. `%c3` -> `%C3`).
  * Routing errors fall back to the Next.js 500 page.
  *
  * @param initialEvent The incoming request to normalize and route
@@ -218,9 +221,11 @@ export default async function routingHandler(
   // succeeds, the error handler only has the original request.
   let pageEvent = event;
   try {
-    // Next.js routes on the normalized URL pathname (e.g. dot segments resolved).
-    // Use it as the rawPath so that the middleware is matched against the path that is served.
-    const { origin, pathname: normalizedPath } = new URL(event.url);
+    // Route on the normalized pathname: dot segments are resolved by `URL` (including `%2e`),
+    // then the percent-encoding is normalized, so that the middleware, the `next.config` routes
+    // and Next.js all match the same pathname.
+    const { origin, pathname } = new URL(event.url);
+    const normalizedPath = normalizePathEncoding(pathname);
     if (normalizedPath !== event.rawPath) {
       // The converters append the query after the raw path, even when it contains a `#`
       const queryIndex = event.url.indexOf("?");

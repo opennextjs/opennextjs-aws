@@ -52,6 +52,11 @@ export default async function proxy(request: NextRequest) {
   if (path === "/api/protected") {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
+  // A pathname check on a dynamic segment must apply whatever the encoding of the segment.
+  // For: middleware.encoding.test.ts
+  if (path === "/methods/get/dynamic-segments/protected") {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
   if (path === "/rewrite-external") {
     const u = new URL("https://opennext.js.org/share.png");
     return NextResponse.rewrite(u);
