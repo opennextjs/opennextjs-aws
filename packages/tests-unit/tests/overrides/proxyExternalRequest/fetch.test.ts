@@ -110,4 +110,26 @@ describe("proxyExternalRequest/fetch", () => {
       "cookie=value3",
     ]);
   });
+
+  it("the proxy should not follow redirects and return the 3xx and its location to the client", async () => {
+    const fetchMock = vi.fn<typeof global.fetch>(
+      async () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://upstream.example/next" },
+        }),
+    );
+    globalThis.fetch = fetchMock;
+
+    const { statusCode, headers } = await fetchProxy.proxy({
+      url: "https://upstream.example/path",
+      method: "GET",
+      headers: {},
+    } as any);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]?.redirect).toBe("manual");
+    expect(statusCode).toBe(302);
+    expect(headers.location).toBe("https://upstream.example/next");
+  });
 });

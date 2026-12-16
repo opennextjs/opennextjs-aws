@@ -22,6 +22,9 @@ const fetchProxy: ProxyExternalRequest = {
       method,
       headers,
       body: body as BodyInit | undefined,
+      // Like Next.js (http-proxy) and the node proxy, do not follow redirects:
+      // the 3xx and its `location` must reach the client untouched.
+      redirect: "manual",
     });
     const responseHeaders: Record<string, string | string[]> = {};
     response.headers.forEach((value, key) => {
