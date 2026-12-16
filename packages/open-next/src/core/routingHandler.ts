@@ -23,7 +23,7 @@ import {
 } from "../utils/cacheHeaders";
 import { emptyReadableStream } from "../utils/stream";
 import { cacheInterceptor } from "./routing/cacheInterceptor";
-import { detectLocale } from "./routing/i18n";
+import { getRequestLocale } from "./routing/i18n";
 import {
   fixDataPage,
   getNextConfigHeaders,
@@ -214,6 +214,9 @@ export default async function routingHandler(
   { assetResolver }: { assetResolver?: AssetResolver },
 ): Promise<InternalResult | RoutingResult> {
   let event = initialEvent;
+  // Keep the pre-rewrite page path for locale selection. Until fixDataPage
+  // succeeds, the error handler only has the original request.
+  let pageEvent = event;
   try {
     // Next.js routes on the normalized URL pathname (e.g. dot segments resolved).
     // Use it as the rawPath so that the middleware is matched against the path that is served.
@@ -261,6 +264,7 @@ export default async function routingHandler(
     if (isInternalResult(eventOrResult)) {
       return eventOrResult;
     }
+    pageEvent = eventOrResult;
 
     // `fixDataPage` can leave a dot segment (e.g. `/_next/data/<buildId>/page/...json` is `/page/..`).
     // The middleware and `redirects` match the rawPath while later steps use the URL pathname:
@@ -505,9 +509,7 @@ export default async function routingHandler(
       isISR,
       resolvedRoutes,
       initialURL: event.url,
-      locale: NextConfig.i18n
-        ? detectLocale(eventOrResult, NextConfig.i18n)
-        : undefined,
+      locale: getRequestLocale(pageEvent, eventOrResult.rawPath),
       rewriteStatusCode: middlewareEventOrResult.rewriteStatusCode,
     };
   } catch (e) {
@@ -531,9 +533,7 @@ export default async function routingHandler(
       isISR: false,
       resolvedRoutes: [],
       initialURL: event.url,
-      locale: NextConfig.i18n
-        ? detectLocale(event, NextConfig.i18n)
-        : undefined,
+      locale: getRequestLocale(pageEvent, pageEvent.rawPath),
     };
   }
 }

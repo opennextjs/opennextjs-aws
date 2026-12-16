@@ -47,8 +47,8 @@ function defaultMiddlewareLoader() {
 /**
  * Runs matching Next.js middleware and applies its routing result.
  *
- * With i18n, a path without a locale is matched with both the default locale, as in Next.js,
- * and the locale preferred by the visitor, which is the one of the URL passed to the middleware.
+ * With i18n, both matching and the middleware request URL use the path's locale,
+ * or the default locale if the path has none.
  *
  * Middleware request-header overrides are normalized and filtered to Next.js's allowlist.
  *
@@ -77,26 +77,20 @@ export async function handleMiddleware(
   // We bypass the middleware for ISR revalidations
   if (isISRRevalidationRequest(headers)) return internalEvent;
 
-  // Localized with the preferred locale and passed to the middleware.
   const normalizedPath = localizePath(internalEvent);
-  // Next.js matches with the default locale; the preferred one is also tried as later routing uses it.
-  const matchPaths = new Set([
-    normalizedPath,
-    localizePath(internalEvent, "default"),
-  ]);
-  const hasMatch = [...matchPaths].some((path) => {
-    let decodedPath: string | undefined;
-    try {
-      decodedPath = decodeURIComponent(path);
-    } catch {
-      // An invalid encoding cannot provide a decoded pathname to match.
-    }
-    // Next.js also tries the decoded pathname for matching, while preserving the
-    // encoded pathname in the request passed to middleware.
-    return middleMatch.some(
-      (r) => r.test(path) || (decodedPath !== undefined && r.test(decodedPath)),
-    );
-  });
+  let decodedPath: string | undefined;
+  try {
+    decodedPath = decodeURIComponent(normalizedPath);
+  } catch {
+    // An invalid encoding cannot provide a decoded pathname to match.
+  }
+  // Next.js also tries the decoded pathname for matching, while preserving the
+  // encoded pathname in the request passed to middleware.
+  const hasMatch = middleMatch.some(
+    (r) =>
+      r.test(normalizedPath) ||
+      (decodedPath !== undefined && r.test(decodedPath)),
+  );
   if (!hasMatch) return internalEvent;
 
   const initialUrl = new URL(normalizedPath, internalEvent.url);

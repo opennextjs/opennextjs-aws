@@ -35,7 +35,8 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
   PagesManifest: {},
   RoutesManifest: {
     basePath: "",
-    locales: [],
+    // The matcher reads these at import time. The locale tests set NextConfig.i18n separately.
+    locales: ["en", "fr", "nl"],
     redirects,
     rewrites: { beforeFiles: [], afterFiles: [], fallback: [] },
     routes: {
@@ -1291,6 +1292,78 @@ describe("routingHandler", () => {
     } finally {
       RoutesManifest.rewrites.fallback.length = 0;
     }
+  });
+
+  describe("locale", () => {
+    const preferences = {
+      headers: { "accept-language": "fr" },
+      cookies: { NEXT_LOCALE: "fr" },
+    };
+
+    beforeEach(() => {
+      NextConfig.i18n = { defaultLocale: "en", locales: ["en", "fr", "nl"] };
+    });
+
+    afterEach(() => {
+      NextConfig.i18n = undefined;
+    });
+
+    it.each([
+      ["/about", "en"],
+      ["/nl/about", "nl"],
+    ])(
+      "ignores the visitor preferences for %s",
+      async (rawPath, expectedLocale) => {
+        const result = (await routingHandler(
+          { ...createEvent(rawPath), ...preferences },
+          {},
+        )) as RoutingResult;
+
+        expect(result.locale).toBe(expectedLocale);
+      },
+    );
+
+    it.each([
+      ["/nl/about", "/fr/admin", "fr"],
+      ["/nl/about", "/admin", "nl"],
+      ["/about", "/admin", "en"],
+      ["/_next/data/build-id/nl/about.json", "/admin", "nl"],
+    ])(
+      "uses the locale of the rewritten path, then of the requested path, for %s rewritten to %s",
+      async (rawPath, rewrittenPath, expectedLocale) => {
+        handleMiddleware.mockImplementation(async (event: InternalEvent) => ({
+          ...event,
+          rawPath: rewrittenPath,
+          url: `https://on${rewrittenPath}`,
+        }));
+
+        const result = (await routingHandler(
+          { ...createEvent(rawPath), ...preferences },
+          {},
+        )) as RoutingResult;
+
+        expect(result.internalEvent.rawPath).toBe(rewrittenPath);
+        expect(result.locale).toBe(expectedLocale);
+      },
+    );
+
+    it.each([
+      ["/_next/data/build-id/nl/about.json", "nl"],
+      ["/about", "en"],
+    ])(
+      "uses the page locale for %s on middleware error",
+      async (path, locale) => {
+        handleMiddleware.mockRejectedValue(new Error("middleware error"));
+
+        const result = (await routingHandler(
+          { ...createEvent(path), ...preferences },
+          {},
+        )) as RoutingResult;
+
+        expect(result.internalEvent.rawPath).toBe("/500");
+        expect(result.locale).toBe(locale);
+      },
+    );
   });
 });
 
