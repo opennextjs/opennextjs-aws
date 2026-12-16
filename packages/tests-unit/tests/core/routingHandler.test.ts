@@ -3,7 +3,9 @@ import {
   PrerenderManifest,
   RoutesManifest,
 } from "@opennextjs/aws/adapters/config/index.js";
-import routingHandler from "@opennextjs/aws/core/routingHandler.js";
+import routingHandler, {
+  splitRoutingHeaders,
+} from "@opennextjs/aws/core/routingHandler.js";
 import type {
   InternalEvent,
   InternalResult,
@@ -33,7 +35,8 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
   PagesManifest: {},
   RoutesManifest: {
     basePath: "",
-    locales: [],
+    // The matcher reads these at import time. The locale tests set NextConfig.i18n separately.
+    locales: ["en", "fr", "nl"],
     redirects,
     rewrites: { beforeFiles: [], afterFiles: [], fallback: [] },
     routes: {
@@ -91,6 +94,7 @@ describe("routingHandler", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    NextConfig.basePath = undefined;
   });
 
   it("routes a request with concrete params", async () => {
@@ -239,6 +243,118 @@ describe("routingHandler", () => {
     expect(handleMiddleware).not.toHaveBeenCalled();
   });
 
+  it("does not redirect the index data request with a basePath and without trailingSlash", async () => {
+    NextConfig.basePath = "/base";
+
+    const result = await routingHandler(
+      createEvent("/base/_next/data/build-id/index.json"),
+      {},
+    );
+
+    expect(result).not.toHaveProperty("statusCode");
+    expect(handleMiddleware.mock.calls[0][0].rawPath).toBe("/base");
+  });
+
+  describe("with trailingSlash", () => {
+    beforeEach(() => {
+      NextConfig.trailingSlash = true;
+    });
+
+    afterEach(() => {
+      NextConfig.trailingSlash = undefined;
+    });
+
+    it.each([
+      ["/admin/", "/admin/"],
+      ["/_next/data/build-id/admin.json", "/admin/"],
+      ["/_next/data/build-id/index.json", "/"],
+      ["/_next/data/build-id/admin/.json", "/admin/"],
+      ["/docs/v1.2", "/docs/v1.2"],
+      ["/_next/data/build-id/docs/v1.2.json", "/docs/v1.2"],
+      // A data request is routed like its path, whatever the route type (API route, Route Handler, App page)
+      ["/api/hello/", "/api/hello/"],
+      ["/_next/data/build-id/api/hello.json", "/api/hello/"],
+    ])(
+      "runs the middleware on the canonical page pathname for %s like Next.js",
+      async (rawPath, pagePath) => {
+        await routingHandler(createEvent(rawPath), {});
+
+        expect(handleMiddleware.mock.calls[0][0].rawPath).toBe(pagePath);
+      },
+    );
+
+    it.each([
+      ["/docs/v1.2/", "/docs/v1.2"],
+      ["/_next/data/build-id/docs/v1.2/.json", "/docs/v1.2"],
+    ])(
+      "redirects %s to the canonical pathname without running the middleware",
+      async (rawPath, location) => {
+        const result = (await routingHandler(
+          createEvent(rawPath),
+          {},
+        )) as InternalResult;
+
+        expect(result.statusCode).toBe(308);
+        expect(result.headers.Location).toBe(location);
+        expect(handleMiddleware).not.toHaveBeenCalled();
+      },
+    );
+
+    it("runs the middleware on the canonical pathname for a POST data request", async () => {
+      await routingHandler(
+        {
+          ...createEvent("/_next/data/build-id/api/hello.json"),
+          method: "POST",
+        },
+        {},
+      );
+
+      expect(handleMiddleware.mock.calls[0][0].method).toBe("POST");
+      expect(handleMiddleware.mock.calls[0][0].rawPath).toBe("/api/hello/");
+    });
+
+    it("serves the page data from the canonical page pathname", async () => {
+      const result = (await routingHandler(
+        createEvent("/_next/data/build-id/admin.json"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.url).toBe(
+        "https://on/admin/?__nextDataReq=1",
+      );
+      expect(result.internalEvent.headers["x-nextjs-data"]).toBe("1");
+      expect(result.resolvedRoutes).toEqual([
+        { route: "/admin", type: "page" },
+      ]);
+    });
+
+    it.each([
+      "/_next/data/build-id/catch/a/%2e.json",
+      "/_next/data/build-id/catch/a/%2e%2e.json",
+    ])(
+      "returns a 404 without running the middleware when the rawPath and URL pathname differ: %s",
+      async (rawPath) => {
+        const result = (await routingHandler(
+          createEvent(rawPath),
+          {},
+        )) as InternalResult;
+
+        expect(result.statusCode).toBe(404);
+        expect(handleMiddleware).not.toHaveBeenCalled();
+      },
+    );
+
+    it("returns a 404 without running the middleware for a nested data request", async () => {
+      const result = (await routingHandler(
+        createEvent("/_next/data/build-id/_next/data/build-id/admin.json.json"),
+        {},
+      )) as InternalResult;
+
+      expect(result.statusCode).toBe(404);
+      expect(handleMiddleware).not.toHaveBeenCalled();
+    });
+  });
+
   it("matches next.config headers against the normalized pathname", async () => {
     configHeaders.push({
       source: "/catalog/:path*",
@@ -284,12 +400,19 @@ describe("routingHandler", () => {
     }
   });
 
-  it.each(["/foo/%252e%252e/catalog/new/alpha/a", "/foo/..%2fcatalog/x"])(
+  it.each([
+    [
+      "/foo/%252e%252e/catalog/new/alpha/a",
+      "/foo/%252e%252e/catalog/new/alpha/a",
+    ],
+    // The escapes that stay encoded are uppercased
+    ["/foo/..%2fcatalog/x", "/foo/..%2Fcatalog/x"],
+  ])(
     "keeps encoded paths that are not dot segments: %s",
-    async (rawPath) => {
+    async (rawPath, expected) => {
       await routingHandler(createEvent(rawPath), {});
 
-      expect(handleMiddleware.mock.calls[0][0].rawPath).toBe(rawPath);
+      expect(handleMiddleware.mock.calls[0][0].rawPath).toBe(expected);
     },
   );
 
@@ -372,6 +495,159 @@ describe("routingHandler", () => {
     expect(result).toBe(response);
   });
 
+  describe("percent-encoded unreserved characters", () => {
+    it.each([
+      "/c%61talog/new/alpha/a",
+      "/%63%61%74%61%6C%6F%67/new/alpha/a",
+      "/catalog/n%65w/alph%61/%61",
+      "/catalog/new/alpha/a",
+    ])("routes %s as the decoded pathname", async (rawPath) => {
+      const result = (await routingHandler(
+        createEvent(rawPath),
+        {},
+      )) as RoutingResult;
+
+      // The middleware and the routes must all handle the same pathname
+      expect(handleMiddleware.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          rawPath: "/catalog/new/alpha/a",
+          url: "https://on/catalog/new/alpha/a",
+        }),
+      );
+      expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/a");
+      expect(result.internalEvent.url).toBe("https://on/catalog/new/alpha/a");
+      expect(result.initialURL).toBe("https://on/catalog/new/alpha/a");
+      expect(result.resolvedRoutes).toEqual([
+        { route: "/catalog/[group]/[category]/[item]", type: "app" },
+        { route: "/catalog/[...slug]", type: "app" },
+      ]);
+    });
+
+    it("does not decode the query string", async () => {
+      const result = (await routingHandler(
+        createEvent(
+          "/c%61talog/new/alpha/a",
+          "https://on/c%61talog/new/alpha/a?q=%61&path=/c%61talog",
+        ),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.url).toBe(
+        "https://on/catalog/new/alpha/a?q=%61&path=/c%61talog",
+      );
+    });
+
+    it.each([
+      // An encoded path delimiter does not create a segment
+      "/catalog/new/alpha%2Fa",
+      // An encoded `%` is not decoded twice
+      "/catalog/new/alpha/%2561",
+      // Reserved characters
+      "/catalog/new/alpha/%40a%2B",
+      // Characters that can not be in a pathname
+      "/catalog/new/alpha/%20%C3%A9",
+    ])("routes %s as received", async (rawPath) => {
+      const event = createEvent(rawPath);
+
+      const result = (await routingHandler(event, {})) as RoutingResult;
+
+      expect(handleMiddleware.mock.calls[0][0]).toBe(event);
+      expect(result.internalEvent.rawPath).toBe(rawPath);
+      expect(result.internalEvent.url).toBe(`https://on${rawPath}`);
+    });
+
+    it.each(["/catalog/new/alpha/%c3%a9", "/c%61talog/new/alpha/%C3%a9"])(
+      "routes %s with the escapes that stay encoded uppercased",
+      async (rawPath) => {
+        const result = (await routingHandler(
+          createEvent(rawPath),
+          {},
+        )) as RoutingResult;
+
+        expect(handleMiddleware.mock.calls[0][0]).toEqual(
+          expect.objectContaining({
+            rawPath: "/catalog/new/alpha/%C3%A9",
+            url: "https://on/catalog/new/alpha/%C3%A9",
+          }),
+        );
+        expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/%C3%A9");
+      },
+    );
+
+    it.each(["/c%61talog/new/alpha/%ZZ", "/c%61talog/new/alpha/%"])(
+      "routes the malformed pathname %s as received",
+      async (rawPath) => {
+        const event = createEvent(rawPath);
+
+        const result = (await routingHandler(event, {})) as RoutingResult;
+
+        expect(handleMiddleware.mock.calls[0][0]).toBe(event);
+        // No route matches the pathname as received
+        expect(result.internalEvent.rawPath).toBe("/404");
+        expect(result.resolvedRoutes).toEqual([]);
+      },
+    );
+
+    it("does not modify the incoming event", async () => {
+      const event = createEvent("/c%61talog/new/alpha/a");
+
+      await routingHandler(event, {});
+
+      expect(event.rawPath).toBe("/c%61talog/new/alpha/a");
+      expect(event.url).toBe("https://on/c%61talog/new/alpha/a");
+    });
+
+    it("uses the decoded URL pathname as the rawPath", async () => {
+      const result = (await routingHandler(
+        createEvent(
+          "/c%61talog/new/alpha/a",
+          "https://on/catalog/n%65w/alpha/a",
+        ),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.rawPath).toBe("/catalog/new/alpha/a");
+      expect(result.internalEvent.url).toBe("https://on/catalog/new/alpha/a");
+    });
+
+    it("handles an encoded data request as a data request", async () => {
+      await routingHandler(
+        createEvent("/_next/d%61ta/build-id/c%61talog/new/alpha/a%2Ejson"),
+        {},
+      );
+
+      expect(handleMiddleware.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          rawPath: "/catalog/new/alpha/a",
+          query: expect.objectContaining({ __nextDataReq: "1" }),
+        }),
+      );
+    });
+
+    it("applies the `next.config` headers of the decoded pathname", async () => {
+      configHeaders.push({
+        source: "/catalog/:path*",
+        regex: "^/catalog(?:/(.*))?$",
+        headers: [{ key: "x-catalog", value: "1" }],
+      });
+
+      try {
+        const result = (await routingHandler(
+          createEvent("/c%61talog/new/alpha/a"),
+          {},
+        )) as RoutingResult;
+
+        expect(result.internalEvent.headers).toEqual(
+          expect.objectContaining({
+            "x-opennext-next-config-response-x-catalog": "1",
+          }),
+        );
+      } finally {
+        configHeaders.length = 0;
+      }
+    });
+  });
+
   describe("next.config and middleware response headers", () => {
     const CONFIG_PREFIX = "x-opennext-next-config-response-";
     const MIDDLEWARE_PREFIX = "x-middleware-response-";
@@ -435,6 +711,35 @@ describe("routingHandler", () => {
       );
     });
 
+    it.each([
+      ["private, no-store", "public, s-maxage=300", "private, no-store"],
+      ["no-cache", "private", "private, no-cache"],
+      ["s-maxage=60", "public, s-maxage=300", "public, s-maxage=300"],
+    ])(
+      "merges cache hit %s with routing policy %s",
+      async (cached, configured, expected) => {
+        vi.stubGlobal("openNextConfig", {
+          dangerous: { enableCacheInterception: true },
+        });
+        configHeaders[0].headers.push({
+          key: "Cache-Control",
+          value: configured,
+        });
+        cacheInterceptor.mockResolvedValue({
+          type: "core",
+          statusCode: 200,
+          headers: { "cache-control": cached },
+          body: new ReadableStream(),
+          isBase64Encoded: false,
+        });
+        const result = (await routingHandler(
+          createEvent("/catalog/new/alpha/a"),
+          {},
+        )) as InternalResult;
+        expect(result.headers["cache-control"]).toBe(expected);
+      },
+    );
+
     it("strips next.config response headers sent by the client", async () => {
       configHeaders.length = 0;
       const event = createEvent("/catalog/new/alpha/a");
@@ -477,6 +782,174 @@ describe("routingHandler", () => {
         )) as InternalResult;
 
         expect(result.headers).toEqual({
+          "x-both": expected,
+          "x-config-only": "next.config",
+          "x-middleware-only": "middleware",
+        });
+      },
+    );
+
+    it("keeps cached headers when headersAndCookiesPriority returns handler", async () => {
+      vi.stubGlobal("openNextConfig", {
+        dangerous: {
+          enableCacheInterception: true,
+          headersAndCookiesPriority: () => "handler",
+        },
+      });
+      cacheInterceptor.mockImplementation(async () => ({
+        type: "core",
+        statusCode: 200,
+        headers: {
+          "content-security-policy": "script-src 'sha256-abc'",
+          "x-config-only": "cached",
+          "x-both": "cached",
+        },
+        body: new ReadableStream(),
+        isBase64Encoded: false,
+      }));
+
+      const result = (await routingHandler(
+        createEvent("/catalog/new/alpha/a"),
+        {},
+      )) as InternalResult;
+
+      expect(result.headers).toMatchInlineSnapshot(`
+        {
+          "content-security-policy": "script-src 'sha256-abc'",
+          "x-both": "cached",
+          "x-config-only": "cached",
+          "x-middleware-only": "middleware",
+        }
+      `);
+    });
+
+    // Like the other headers, the `next.config` cookies replace the middleware ones unless
+    // `middlewareHeadersOverrideNextConfigHeaders` is set. The result is merged with the cached cookies.
+    it.each([
+      ["middleware", false, ["cached=1; Path=/", "cfg=1; Path=/"]],
+      ["handler", false, ["cfg=1; Path=/", "cached=1; Path=/"]],
+      ["middleware", true, ["cached=1; Path=/", "mw=1; Path=/"]],
+      ["handler", true, ["mw=1; Path=/", "cached=1; Path=/"]],
+    ] as const)(
+      "merges the cached and routing set-cookie headers on cache-interception hits when headersAndCookiesPriority returns %s (middleware override: %s)",
+      async (priority, override, expectedCookies) => {
+        vi.stubGlobal("openNextConfig", {
+          dangerous: {
+            enableCacheInterception: true,
+            headersAndCookiesPriority: () => priority,
+            middlewareHeadersOverrideNextConfigHeaders: override,
+          },
+        });
+        configHeaders.push({
+          source: "/(.*)",
+          regex: "^/.*$",
+          headers: [{ key: "Set-Cookie", value: "cfg=1; Path=/" }],
+        });
+        handleMiddleware.mockImplementation(async (event: InternalEvent) => ({
+          ...event,
+          responseHeaders: {
+            "set-cookie": ["mw=1; Path=/"],
+          },
+        }));
+        cacheInterceptor.mockImplementation(async () => ({
+          type: "core",
+          statusCode: 200,
+          headers: {
+            "set-cookie": "cached=1; Path=/",
+          },
+          body: new ReadableStream(),
+          isBase64Encoded: false,
+        }));
+
+        const result = (await routingHandler(
+          createEvent("/catalog/new/alpha/a"),
+          {},
+        )) as InternalResult;
+
+        expect(result.headers["set-cookie"]).toEqual(expectedCookies);
+      },
+    );
+
+    it("passes the request headers with the middleware response headers to headersAndCookiesPriority on cache-interception hits", async () => {
+      const headersAndCookiesPriority = vi.fn((event: InternalEvent) =>
+        event.headers["x-headers-priority"] === "handler"
+          ? "handler"
+          : "middleware",
+      );
+      vi.stubGlobal("openNextConfig", {
+        dangerous: {
+          enableCacheInterception: true,
+          headersAndCookiesPriority,
+        },
+      });
+      handleMiddleware.mockImplementation(async (event: InternalEvent) => ({
+        ...event,
+        responseHeaders: {
+          "x-both": "middleware",
+          "x-headers-priority": "handler",
+        },
+      }));
+      cacheInterceptor.mockImplementation(async () => ({
+        type: "core",
+        statusCode: 200,
+        headers: { "x-both": "cached" },
+        body: new ReadableStream(),
+        isBase64Encoded: false,
+      }));
+
+      const result = (await routingHandler(
+        {
+          ...createEvent("/catalog/new/alpha/a"),
+          headers: { "x-client": "client" },
+        },
+        {},
+      )) as InternalResult;
+
+      // Same headers as the event the server path passes (see `splitRoutingHeaders`):
+      // no `next.config` headers and no prefixed headers.
+      expect(headersAndCookiesPriority).toHaveBeenCalledTimes(1);
+      expect(headersAndCookiesPriority.mock.calls[0][0].headers).toEqual({
+        "x-client": "client",
+        "x-both": "middleware",
+        "x-headers-priority": "handler",
+      });
+      expect(result.headers).toEqual({
+        "x-both": "cached",
+        "x-config-only": "next.config",
+        "x-headers-priority": "handler",
+      });
+    });
+
+    it.each([
+      [false, "next.config"],
+      [true, "middleware"],
+    ])(
+      "keeps next.config vs middleware precedence for headers absent from the cached entry when headersAndCookiesPriority returns handler (middleware override: %s)",
+      async (override, expected) => {
+        vi.stubGlobal("openNextConfig", {
+          dangerous: {
+            enableCacheInterception: true,
+            headersAndCookiesPriority: () => "handler",
+            middlewareHeadersOverrideNextConfigHeaders: override,
+          },
+        });
+        cacheInterceptor.mockImplementation(async () => ({
+          type: "core",
+          statusCode: 200,
+          headers: {
+            "content-security-policy": "script-src 'sha256-abc'",
+          },
+          body: new ReadableStream(),
+          isBase64Encoded: false,
+        }));
+
+        const result = (await routingHandler(
+          createEvent("/catalog/new/alpha/a"),
+          {},
+        )) as InternalResult;
+
+        expect(result.headers).toEqual({
+          "content-security-policy": "script-src 'sha256-abc'",
           "x-both": expected,
           "x-config-only": "next.config",
           "x-middleware-only": "middleware",
@@ -979,5 +1452,139 @@ describe("routingHandler", () => {
     } finally {
       RoutesManifest.rewrites.fallback.length = 0;
     }
+  });
+
+  describe("locale", () => {
+    const preferences = {
+      headers: { "accept-language": "fr" },
+      cookies: { NEXT_LOCALE: "fr" },
+    };
+
+    beforeEach(() => {
+      NextConfig.i18n = { defaultLocale: "en", locales: ["en", "fr", "nl"] };
+    });
+
+    afterEach(() => {
+      NextConfig.i18n = undefined;
+    });
+
+    it.each([
+      ["/about", "en"],
+      ["/nl/about", "nl"],
+    ])(
+      "ignores the visitor preferences for %s",
+      async (rawPath, expectedLocale) => {
+        const result = (await routingHandler(
+          { ...createEvent(rawPath), ...preferences },
+          {},
+        )) as RoutingResult;
+
+        expect(result.locale).toBe(expectedLocale);
+      },
+    );
+
+    it.each([
+      ["/nl/about", "/fr/admin", "fr"],
+      ["/nl/about", "/admin", "nl"],
+      ["/about", "/admin", "en"],
+      ["/_next/data/build-id/nl/about.json", "/admin", "nl"],
+    ])(
+      "uses the locale of the rewritten path, then of the requested path, for %s rewritten to %s",
+      async (rawPath, rewrittenPath, expectedLocale) => {
+        handleMiddleware.mockImplementation(async (event: InternalEvent) => ({
+          ...event,
+          rawPath: rewrittenPath,
+          url: `https://on${rewrittenPath}`,
+        }));
+
+        const result = (await routingHandler(
+          { ...createEvent(rawPath), ...preferences },
+          {},
+        )) as RoutingResult;
+
+        expect(result.internalEvent.rawPath).toBe(rewrittenPath);
+        expect(result.locale).toBe(expectedLocale);
+      },
+    );
+
+    it.each([
+      ["/_next/data/build-id/nl/about.json", "nl"],
+      ["/about", "en"],
+    ])(
+      "uses the page locale for %s on middleware error",
+      async (path, locale) => {
+        handleMiddleware.mockRejectedValue(new Error("middleware error"));
+
+        const result = (await routingHandler(
+          { ...createEvent(path), ...preferences },
+          {},
+        )) as RoutingResult;
+
+        expect(result.internalEvent.rawPath).toBe("/500");
+        expect(result.locale).toBe(locale);
+      },
+    );
+  });
+});
+
+describe("splitRoutingHeaders", () => {
+  it("does not let a next.config header overwrite the request header of the same name", () => {
+    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
+      "content-security-policy": "script-src 'nonce-abc' 'strict-dynamic'",
+      "x-opennext-next-config-response-content-security-policy":
+        "frame-ancestors 'none'",
+    });
+
+    expect(responseHeaders).toEqual({
+      "content-security-policy": "frame-ancestors 'none'",
+    });
+    expect(requestHeaders).toEqual({
+      "content-security-policy": "script-src 'nonce-abc' 'strict-dynamic'",
+    });
+  });
+
+  it("copies a middleware response header onto the request headers", () => {
+    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
+      "x-foo": "from the client",
+      "x-middleware-response-x-foo": "from the middleware",
+    });
+
+    expect(responseHeaders).toEqual({ "x-foo": "from the middleware" });
+    expect(requestHeaders).toEqual({ "x-foo": "from the middleware" });
+  });
+
+  it("gives the response the next.config value and the request the middleware value when both are set", () => {
+    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
+      "x-opennext-next-config-response-x-foo": "next.config",
+      "x-middleware-response-x-foo": "middleware",
+    });
+
+    expect(responseHeaders).toEqual({ "x-foo": "next.config" });
+    expect(requestHeaders).toEqual({ "x-foo": "middleware" });
+  });
+
+  it("keeps headers without a prefix on the request only", () => {
+    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
+      "content-type": "text/html",
+    });
+
+    expect(responseHeaders).toEqual({});
+    expect(requestHeaders).toEqual({ "content-type": "text/html" });
+  });
+
+  it("does not modify the event headers", () => {
+    const eventHeaders: Record<string, string | string[]> = {
+      "x-foo": "from the client",
+      "x-middleware-response-x-foo": "middleware",
+      "x-opennext-next-config-response-x-bar": "next.config",
+    };
+
+    splitRoutingHeaders(eventHeaders);
+
+    expect(eventHeaders).toEqual({
+      "x-foo": "from the client",
+      "x-middleware-response-x-foo": "middleware",
+      "x-opennext-next-config-response-x-bar": "next.config",
+    });
   });
 });

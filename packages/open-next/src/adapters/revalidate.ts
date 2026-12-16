@@ -8,6 +8,7 @@ import {
   ISR_HEADER,
   NEXTJS_CACHE_HEADER,
   NEXT_POSTPONED_HEADER,
+  OPEN_NEXT_REVALIDATED_HEADER,
   PRERENDER_REVALIDATE_HEADER,
 } from "../utils/cacheHeaders.js";
 import { debug, error } from "./logger.js";
@@ -38,9 +39,9 @@ const ALLOWED_STATUS_CODES = [200, 307, 308, 404];
  *
  * Next.js normally responds with `x-nextjs-cache: REVALIDATED`, except on pages with a
  * postponed (PPR) part where `x-nextjs-cache` is omitted and `x-nextjs-postponed: 1` is set
- * instead. Next.js gives no other signal on those responses, so a postponed response that did not
- * revalidate the page (e.g. with a wrong preview mode id) is also reported as a success, and logged
- * at the debug level.
+ * instead. That alone does not tell a regeneration from a cached hit, so a postponed response is
+ * only a success when OpenNext also set `x-opennext-revalidated: 1`, i.e. when the server accepted
+ * the preview mode id and Next.js handled the request as an on-demand revalidation.
  *
  * @param statusCode The HTTP status code of the response
  * @param headers The HTTP headers of the response
@@ -56,10 +57,16 @@ export function isRevalidationSuccess(
   const isPostponed =
     headers[NEXTJS_CACHE_HEADER] === undefined &&
     headers[NEXT_POSTPONED_HEADER] === "1";
-  if (isPostponed) {
-    debug("Postponed response, the revalidation is assumed to have succeeded");
+  const isRevalidated = headers[OPEN_NEXT_REVALIDATED_HEADER] === "1";
+  if (isPostponed && !isRevalidated) {
+    debug(
+      `Postponed response without \`${OPEN_NEXT_REVALIDATED_HEADER}\`, the page was not revalidated`,
+    );
   }
-  return headers[NEXTJS_CACHE_HEADER] === "REVALIDATED" || isPostponed;
+  return (
+    headers[NEXTJS_CACHE_HEADER] === "REVALIDATED" ||
+    (isPostponed && isRevalidated)
+  );
 }
 
 const defaultHandler = async (event: RevalidateEvent) => {

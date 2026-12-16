@@ -273,6 +273,23 @@ describe("getForwardedPaths", () => {
     });
   });
 
+  // `/docs/v1.2/` is redirected to `/docs/v1.2`, a forwarded Server Action would get the redirect
+  test("with trailingSlash, no slash is added to a path whose last segment looks like a file", () => {
+    const appRoutes = {
+      static: [
+        { page: "/docs/v1.2", regex: "^/docs/v1\\.2(?:/)?$" },
+        { page: "/v1.2/new", regex: "^/v1\\.2/new(?:/)?$" },
+      ],
+      dynamic: [],
+    };
+
+    expect(
+      getForwardedPaths(appRoutes, allPages(appRoutes), {
+        trailingSlash: true,
+      }),
+    ).toEqual({ "/v1.2/new": "/v1.2/new/" });
+  });
+
   test.each([
     { config: { basePath: "/base" }, path: "" },
     { config: { basePath: "/base", trailingSlash: true }, path: "/" },

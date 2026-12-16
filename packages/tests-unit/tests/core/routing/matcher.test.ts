@@ -109,10 +109,16 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
   },
 }));
 
-vi.mock("@opennextjs/aws/core/routing/i18n/index.js", () => ({
-  localizePath: (event: InternalEvent) => event.rawPath,
-  handleLocaleRedirect: (_event: InternalEvent) => false,
-}));
+vi.mock(
+  "@opennextjs/aws/core/routing/i18n/index.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@opennextjs/aws/core/routing/i18n/index.js")
+    >()),
+    localizePath: (event: InternalEvent) => event.rawPath,
+    handleLocaleRedirect: (_event: InternalEvent) => false,
+  }),
+);
 
 type PartialEvent = Partial<
   Omit<InternalEvent, "body" | "rawPath" | "query">
@@ -136,6 +142,12 @@ function createEvent(event: PartialEvent): InternalEvent {
 
 beforeEach(() => {
   vi.resetAllMocks();
+});
+
+afterEach(() => {
+  NextConfig.basePath = undefined;
+  NextConfig.trailingSlash = undefined;
+  NextConfig.skipTrailingSlashRedirect = undefined;
 });
 
 describe("getNextConfigHeaders", () => {
@@ -611,11 +623,6 @@ describe("handleRedirects", () => {
   });
 
   describe("API routes", () => {
-    afterEach(() => {
-      NextConfig.trailingSlash = undefined;
-      NextConfig.skipTrailingSlashRedirect = undefined;
-    });
-
     it.each(["https://on/api/admin/", "https://on/api/"])(
       "should remove the trailing slash of %s like Next.js",
       (url) => {
@@ -689,9 +696,24 @@ describe("handleRedirects", () => {
         "abc",
       ) as InternalEvent;
 
-      expect(event.rawPath).toEqual("/page");
+      expect(event.rawPath).toEqual("/page/");
       expect(handleRedirects(event, [])).toBeUndefined();
     });
+
+    it.each([
+      ["https://on/_next/data/abc/index.json", undefined],
+      ["https://on/base/_next/data/abc/index.json", "/base"],
+    ])(
+      "should not redirect the data request %s for the index without trailingSlash",
+      (url, basePath) => {
+        NextConfig.trailingSlash = false;
+        NextConfig.skipTrailingSlashRedirect = false;
+        NextConfig.basePath = basePath;
+        const event = fixDataPage(createEvent({ url }), "abc") as InternalEvent;
+
+        expect(handleRedirects(event, [])).toBeUndefined();
+      },
+    );
 
     it.each([
       ["https://on/_next/data/abc/page/.json", "https://on/page"],
@@ -741,6 +763,82 @@ describe("handleRedirects", () => {
       const event = createEvent({ url: "https://on/api/admin/" });
 
       expect(handleRedirects(event, [])).toBeUndefined();
+    });
+  });
+
+  // With `trailingSlash`, the canonical path of a file-like last segment has no trailing slash.
+  // https://github.com/vercel/next.js/blob/324b297/packages/next/src/lib/load-custom-routes.ts#L791-L849
+  describe("file-like paths with trailingSlash", () => {
+    beforeEach(() => {
+      NextConfig.trailingSlash = true;
+      NextConfig.skipTrailingSlashRedirect = false;
+    });
+
+    it.each([
+      ["https://on/docs/v1.2/", "https://on/docs/v1.2"],
+      ["https://on/docs/v1.2/?a=1", "https://on/docs/v1.2?a=1"],
+      ["https://on/nl/files/report.pdf/", "https://on/nl/files/report.pdf"],
+      ["https://on/api/data.json/", "https://on/api/data.json"],
+      [
+        "https://on/files/report.pdf/?__nextDataReq=1",
+        "https://on/files/report.pdf?__nextDataReq=1",
+      ],
+      ["https://on/a~.txt/", "https://on/a~.txt"],
+      [
+        "https://on/.well-known/apple.json/",
+        "https://on/.well-known/apple.json",
+      ],
+    ])("should remove the trailing slash of %s", (url, location) => {
+      const result = handleRedirects(createEvent({ url }), []);
+
+      expect(result?.statusCode).toEqual(308);
+      expect(result?.headers.Location).toEqual(location);
+    });
+
+    // Next.js redirects neither `/.env` nor `/.env/`: every path keeps a single canonical form
+    it.each([
+      ["https://on/.env", "https://on/.env/"],
+      ["https://on/a.b-c", "https://on/a.b-c/"],
+    ])("should add a trailing slash to %s", (url, location) => {
+      const result = handleRedirects(createEvent({ url }), []);
+
+      expect(result?.statusCode).toEqual(308);
+      expect(result?.headers.Location).toEqual(location);
+    });
+
+    it.each([
+      "https://on/docs/v1.2",
+      "https://on/a~.txt",
+      "https://on/a.b/c/",
+      "https://on/",
+    ])("should not redirect %s", (url) => {
+      expect(handleRedirects(createEvent({ url }), [])).toBeUndefined();
+    });
+
+    it.each([
+      ["https://on/_next/data/abc/docs/v1.2/.json", "https://on/docs/v1.2"],
+      [
+        "https://on/_next/data/abc/docs/v1.2/.json?a=1",
+        "https://on/docs/v1.2?a=1",
+      ],
+    ])(
+      "should redirect the data request %s to the page without __nextDataReq",
+      (url, location) => {
+        const event = fixDataPage(createEvent({ url }), "abc") as InternalEvent;
+
+        const result = handleRedirects(event, []);
+
+        expect(result?.statusCode).toEqual(308);
+        expect(result?.headers.Location).toEqual(location);
+      },
+    );
+
+    it("should not redirect when skipTrailingSlashRedirect is true", () => {
+      NextConfig.skipTrailingSlashRedirect = true;
+
+      expect(
+        handleRedirects(createEvent({ url: "https://on/docs/v1.2/" }), []),
+      ).toBeUndefined();
     });
   });
 
@@ -1831,8 +1929,6 @@ describe("fixDataPage", () => {
 
     expect(response.statusCode).not.toEqual(404);
     expect(response).toEqual(event);
-
-    NextConfig.basePath = undefined;
   });
 
   it("should remove json extension from data requests and add __nextDataReq to query", () => {
@@ -1866,8 +1962,6 @@ describe("fixDataPage", () => {
       url: `https://on${mockBasePath}/test/file?hello=world&__nextDataReq=1`,
       headers: { "x-nextjs-data": "1" },
     });
-
-    NextConfig.basePath = undefined;
   });
 
   it.each([
@@ -1896,33 +1990,82 @@ describe("fixDataPage", () => {
     "should return 404 for paths under the base path data prefix that are not data requests for this build (%s)",
     (path) => {
       NextConfig.basePath = "/base";
+      const event = createEvent({ url: `https://on${path}` });
 
-      try {
-        const event = createEvent({ url: `https://on${path}` });
+      const response = fixDataPage(event, "abc");
 
-        const response = fixDataPage(event, "abc");
-
-        expect(response.statusCode).toEqual(404);
-      } finally {
-        NextConfig.basePath = undefined;
-      }
+      expect(response.statusCode).toEqual(404);
     },
   );
 
   it("should return 404 for data requests outside of the base path", () => {
     NextConfig.basePath = "/base";
+    const event = createEvent({
+      url: "https://on/_next/data/abc/test.json",
+    });
 
-    try {
-      const event = createEvent({
-        url: "https://on/_next/data/abc/test.json",
-      });
+    const response = fixDataPage(event, "abc");
+
+    expect(response.statusCode).toEqual(404);
+  });
+
+  it.each([
+    ["/_next/data/abc/_next/data/abc/admin.json.json", undefined, undefined],
+    ["/_next/data/abc/_next/data/abc/admin.json.json", undefined, true],
+    ["/_next/data/abc/_NEXT/data/abc/admin.json.json", undefined, true],
+    ["/_next/data/abc/_next/static/x.json", undefined, undefined],
+    ["/_next/data/abc/_next/data/abc/admin", undefined, true],
+    ["/base/_next/data/abc/_next/data/abc/admin.json.json", "/base", true],
+  ])(
+    "should return 404 for a page path under /_next/ (%s, basePath: %s, trailingSlash: %s)",
+    (path, basePath, trailingSlash) => {
+      NextConfig.basePath = basePath;
+      NextConfig.trailingSlash = trailingSlash;
+      const event = createEvent({ url: `https://on${path}` });
 
       const response = fixDataPage(event, "abc");
 
       expect(response.statusCode).toEqual(404);
-    } finally {
-      NextConfig.basePath = undefined;
-    }
+    },
+  );
+
+  describe("with i18n", () => {
+    beforeEach(() => {
+      NextConfig.i18n = { locales: ["en", "nl"], defaultLocale: "en" };
+    });
+
+    afterEach(() => {
+      NextConfig.i18n = undefined;
+    });
+
+    it.each([
+      "/_next/data/abc/en/_next/data/abc/en/admin.json.json",
+      "/_next/data/abc/nl/_next/data/abc/nl/admin.json/.json",
+      "/_next/data/abc/EN/_next/data/abc/en/admin.json.json",
+      "/_next/data/abc/en/_NEXT/static/x.json",
+    ])(
+      "should return 404 for a page path under /<locale>/_next/ (%s)",
+      (path) => {
+        const event = createEvent({ url: `https://on${path}` });
+
+        const response = fixDataPage(event, "abc");
+
+        expect(response.statusCode).toEqual(404);
+      },
+    );
+
+    it.each([
+      ["/_next/data/abc/en.json", "/en"],
+      ["/_next/data/abc/en/admin.json", "/en/admin"],
+      ["/_next/data/abc/en/_nextjs/admin.json", "/en/_nextjs/admin"],
+      ["/_next/data/abc/fr/_next/admin.json", "/fr/_next/admin"],
+    ])("should serve the data request %s", (path, pagePath) => {
+      const event = createEvent({ url: `https://on${path}` });
+
+      const response = fixDataPage(event, "abc") as InternalEvent;
+
+      expect(response.rawPath).toBe(pagePath);
+    });
   });
 
   it("should not allow the data path to change the origin", () => {
@@ -1956,6 +2099,66 @@ describe("fixDataPage", () => {
 
     expect(response.rawPath).toBe("/");
     expect(response.url).toBe("https://on/?__nextDataReq=1");
+  });
+
+  it("should rewrite /index to the base path", () => {
+    NextConfig.basePath = "/base";
+    const event = createEvent({
+      url: "https://on/base/_next/data/abc/index.json",
+    });
+
+    const response = fixDataPage(event, "abc") as InternalEvent;
+
+    expect(response.rawPath).toBe("/base");
+    expect(response.url).toBe("https://on/base?__nextDataReq=1");
+  });
+
+  describe("with trailingSlash", () => {
+    beforeEach(() => {
+      NextConfig.trailingSlash = true;
+    });
+
+    it.each([
+      ["/_next/data/abc/vault.json", undefined, "/vault/"],
+      ["/_next/data/abc/page/.json", undefined, "/page/"],
+      ["/_next/data/abc/index.json", undefined, "/"],
+      ["/base/_next/data/abc/vault.json", "/base", "/base/vault/"],
+      ["/base/_next/data/abc/index.json", "/base", "/base/"],
+      ["/_next/data/abc/docs/v1.2/.json", undefined, "/docs/v1.2/"],
+    ])(
+      "should add a trailing slash to %s like Next.js",
+      (path, basePath, pagePath) => {
+        NextConfig.basePath = basePath;
+        const event = createEvent({ url: `https://on${path}?a=1` });
+
+        const response = fixDataPage(event, "abc") as InternalEvent;
+
+        expect(response.rawPath).toBe(pagePath);
+        expect(response.url).toBe(`https://on${pagePath}?a=1&__nextDataReq=1`);
+        expect(response.headers["x-nextjs-data"]).toBe("1");
+      },
+    );
+
+    it.each([
+      ["/_next/data/abc/docs/v1.2.json", undefined, "/docs/v1.2"],
+      ["/base/_next/data/abc/docs/v1.2.json", "/base", "/base/docs/v1.2"],
+    ])(
+      "should not add a trailing slash to %s when the last segment looks like a file, as for the page",
+      (path, basePath, pagePath) => {
+        NextConfig.basePath = basePath;
+        NextConfig.skipTrailingSlashRedirect = false;
+        const event = createEvent({ url: `https://on${path}` });
+
+        const response = fixDataPage(event, "abc") as InternalEvent;
+
+        expect(response.rawPath).toBe(pagePath);
+        // The page is not redirected either
+        expect(
+          handleRedirects(createEvent({ url: `https://on${pagePath}` }), []),
+        ).toBeUndefined();
+        expect(handleRedirects(response, [])).toBeUndefined();
+      },
+    );
   });
 });
 

@@ -92,8 +92,21 @@ export interface DangerousOptions {
   enableCacheInterception?: boolean;
   /**
    * Function to determine which headers or cookies takes precedence.
-   * By default, the middleware headers and cookies will override the handler headers and cookies.
-   * This is executed for every request and after next config headers and middleware has executed.
+   * By default, the middleware and next config headers override the handler headers.
+   * The cookies of both are kept, the ones that take precedence are set last.
+   * With `"middleware"` (the default), Cache-Control is merged instead: it preserves unqualified
+   * `private` (no shared storage), `no-store` (no storage) and `no-cache` (validate before reuse)
+   * restrictions from either source.
+   * Outside draft mode, a page's exact `private, no-cache, no-store, max-age=0, must-revalidate`
+   * is treated as Next.js's dynamic default even if explicitly set. Use `private, no-store`
+   * for private pages. Recognized API routes and App Router route handlers do not have this exception.
+   * With `"handler"`, the handler Cache-Control wins like the other headers, including over a
+   * middleware `private, no-store`.
+   * With either priority, the cache policy OpenNext sets afterwards (static HTML pages, ISR) keeps
+   * those restrictions.
+   *
+   * This is executed for every request and after next config headers and middleware has executed,
+   * including on cache-interception hits.
    */
   headersAndCookiesPriority?: (
     event: InternalEvent,

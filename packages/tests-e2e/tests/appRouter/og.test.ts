@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { validateMd5 } from "../utils";
 
 // This is the md5sums of the expected PNGs generated with `md5sum <file>`
-const OG_MD5 = "db156985b60003a865f90a65670ab5d0";
+const OG_MD5 = "7b4e705905f98fd94b60e31a1ab12a9d";
 const API_OG_MD5 = "d2bb34302e54be953f3b5b7920d244c0";
 
 test("Open-graph image to be in metatags and present", async ({

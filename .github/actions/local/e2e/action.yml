@@ -32,6 +32,10 @@ runs:
         done
     - name: Run E2E Test locally
       shell: bash
+      # The tests mostly wait on the servers and on ISR timers so they can use more workers than the default
+      # (half of the CPUs)
+      env:
+        E2E_WORKERS: 6
       run: |
         pnpm e2e:test
 

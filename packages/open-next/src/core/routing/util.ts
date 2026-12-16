@@ -30,8 +30,10 @@ import {
   ISR_HEADER,
   NEXTJS_CACHE_HEADER,
   NO_STORE_CACHE_CONTROL,
+  OPEN_NEXT_REVALIDATED_HEADER,
   PRERENDER_REVALIDATE_HEADER,
   fixCacheControlForError,
+  resolveCacheControl,
 } from "../../utils/cacheHeaders.js";
 import { localizePath } from "./i18n/index.js";
 import { generateMessageGroupId } from "./queue.js";
@@ -313,7 +315,11 @@ export function convertBodyToReadableStream(
 }
 
 /**
+ * Sets the static HTML cache policy without weakening a response's cache restrictions.
  *
+ * @param internalEvent The routed request
+ * @param headers The outgoing headers to update in place
+ * @returns Nothing
  * @__PURE__
  */
 export function fixCacheHeaderForHtmlPages(
@@ -336,8 +342,10 @@ export function fixCacheHeaderForHtmlPages(
     HtmlPages.includes(localizedPath) &&
     !internalEvent.headers["x-middleware-prefetch"]
   ) {
-    headers[CACHE_CONTROL_HEADER] =
-      "public, max-age=0, s-maxage=31536000, must-revalidate";
+    headers[CACHE_CONTROL_HEADER] = resolveCacheControl(
+      headers[CACHE_CONTROL_HEADER],
+      "public, max-age=0, s-maxage=31536000, must-revalidate",
+    );
   }
 }
 
@@ -373,6 +381,21 @@ export function addOpenNextHeader(headers: OutgoingHttpHeaders) {
   if (process.env.OPEN_NEXT_REQUEST_ID_HEADER || globalThis.openNextDebug) {
     headers["X-OpenNext-RequestId"] =
       globalThis.__openNextAls.getStore()?.requestId;
+  }
+}
+
+/**
+ * Sets `x-opennext-revalidated: 1` on the response to an ISR revalidation request.
+ *
+ * The header tells the revalidation function that the server accepted the preview mode id (both
+ * come from the same build), so Next.js handled the request as an on-demand revalidation.
+ * It does not tell that the regenerated page was stored: cache write errors are only logged.
+ *
+ * @param headers The response headers, mutated in place
+ */
+export function addRevalidatedHeader(headers: OutgoingHttpHeaders) {
+  if (globalThis.__openNextAls?.getStore()?.isISRRevalidation) {
+    headers[OPEN_NEXT_REVALIDATED_HEADER] = "1";
   }
 }
 
@@ -453,7 +476,10 @@ export async function revalidateIfRequired(
 }
 
 /**
+ * Adjusts the shared-cache lifetime for ISR without discarding storage or validation restrictions.
  *
+ * @param headers The outgoing headers to update in place
+ * @returns Nothing
  * @__PURE__
  */
 export function fixISRHeaders(headers: OutgoingHttpHeaders) {
@@ -482,8 +508,10 @@ export function fixISRHeaders(headers: OutgoingHttpHeaders) {
       // calculate age
       const age = Math.round((Date.now() - _lastModified) / 1000);
       const remainingTtl = Math.max(sMaxAge - age, 1);
-      headers[CACHE_CONTROL_HEADER] =
-        `s-maxage=${remainingTtl}, stale-while-revalidate=2592000`;
+      headers[CACHE_CONTROL_HEADER] = resolveCacheControl(
+        headers[CACHE_CONTROL_HEADER],
+        `s-maxage=${remainingTtl}, stale-while-revalidate=2592000`,
+      );
     }
   }
   if (headers[NEXTJS_CACHE_HEADER] !== "STALE") return;
@@ -492,7 +520,10 @@ export function fixISRHeaders(headers: OutgoingHttpHeaders) {
   // In order for CloudFront SWR to work, we set the stale-while-revalidate value to 2 seconds
   // This will cause CloudFront to cache the stale data for a short period of time while we revalidate in the background
   // Once the revalidation is complete, CloudFront will serve the fresh data
-  headers[CACHE_CONTROL_HEADER] = "s-maxage=2, stale-while-revalidate=2592000";
+  headers[CACHE_CONTROL_HEADER] = resolveCacheControl(
+    headers[CACHE_CONTROL_HEADER],
+    "s-maxage=2, stale-while-revalidate=2592000",
+  );
 }
 
 /**
@@ -514,6 +545,7 @@ export function createServerResponse(
       fixCacheHeaderForHtmlPages(internalEvent, _headers);
       fixSWRCacheHeader(_headers);
       addOpenNextHeader(_headers);
+      addRevalidatedHeader(_headers);
       fixISRHeaders(_headers);
     },
     async (_headers) => {

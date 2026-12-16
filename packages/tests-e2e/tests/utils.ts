@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Page, expect } from "@playwright/test";
+import { type Page, type Request, expect } from "@playwright/test";
 
 export function validateMd5(data: Buffer, expectedHash: string) {
   return createHash("md5").update(data).digest("hex") === expectedHash;
@@ -13,20 +13,29 @@ export function validateMd5(data: Buffer, expectedHash: string) {
  * @throws When the segment response is invalid, prefetching loops, or navigation fails
  */
 export async function expectSegmentPrefetchSettles(page: Page): Promise<void> {
+  const isTreeRequest = (request: Request) =>
+    new URL(request.url()).pathname.replace(/\/$/, "") === "/albums" &&
+    request.headers()["next-router-segment-prefetch"] === "/_tree";
   let treeRequests = 0;
   page.on("request", (request) => {
-    if (
-      new URL(request.url()).pathname.replace(/\/$/, "") === "/albums" &&
-      request.headers()["next-router-segment-prefetch"] === "/_tree"
-    ) {
+    if (isTreeRequest(request)) {
       treeRequests++;
     }
   });
-  const treeResponse = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.replace(/\/$/, "") === "/albums" &&
-      response.request().headers()["next-router-segment-prefetch"] === "/_tree",
+  const treeResponse = page.waitForResponse((response) =>
+    isTreeRequest(response.request()),
   );
+  // Chromium can report a `no-store` response that Next reads with a stream reader as failed
+  // (`net::ERR_ABORTED`) although the page received the whole body, `response.finished()` then never resolves.
+  const treeSettled = new Promise<void>((resolve) => {
+    const onSettled = (request: Request) => {
+      if (isTreeRequest(request)) {
+        resolve();
+      }
+    };
+    page.on("requestfinished", onSettled);
+    page.on("requestfailed", onSettled);
+  });
 
   await page.goto("/");
   const response = await treeResponse;
@@ -34,8 +43,8 @@ export async function expectSegmentPrefetchSettles(page: Page): Promise<void> {
   expect(response.headers()["x-opennext-cache"]).toEqual("HIT");
   expect(response.headers()["x-nextjs-postponed"]).toEqual("2");
 
-  await response.finished();
-  // Observe the completed prefetch for retries. Global networkidle is unsuitable:
+  await treeSettled;
+  // Observe the settled prefetch for retries. Global networkidle is unsuitable:
   // other links prefetch dynamic routes whose response streams can stay open.
   // The regression continuously re-requested this tree while the tab was idle.
   await page.waitForTimeout(1000);

@@ -1,5 +1,6 @@
 import type { NextConfig, RouteDefinition } from "types/next-types.js";
 import { FORWARDED_ACTION_PLACEHOLDER } from "utils/forwardedAction.js";
+import { isFilePath } from "utils/normalize-path.js";
 import { getCrossPlatformPathRegex } from "utils/regex.js";
 import logger from "../../../logger.js";
 import { patchCode } from "../astCodePatcher.js";
@@ -68,8 +69,10 @@ export function getAppPages(
  * `_forwarded-action`) gets one placeholder per dynamic segment, see `getUnreachablePages`.
  *
  * With `trailingSlash`, a path without a trailing slash would be redirected: the path of every
- * route, static or dynamic, ends with a slash. Not with `skipTrailingSlashRedirect`, which disables
- * the redirect: the slashes are left to the app (i.e. its middleware), as in Next.
+ * route, static or dynamic, ends with a slash. Except when its last segment looks like a file
+ * (`/docs/v1.2`, see `isFilePath`): the path with a trailing slash would be redirected instead.
+ * Not with `skipTrailingSlashRedirect`, which disables the redirect: the slashes are left to the
+ * app (i.e. its middleware), as in Next.
  *
  * Without `trailingSlash`, a path with a trailing slash would be redirected: with a `basePath`, the
  * path of the root page is empty (the request is sent to the `basePath`, not to `${basePath}/`).
@@ -101,7 +104,9 @@ export function getForwardedPaths(
     ...[...routes.static, ...routes.dynamic].map(({ page }) => getDepth(page)),
   );
   const withTrailingSlash = (path: string) =>
-    addTrailingSlash && !path.endsWith("/") ? `${path}/` : path;
+    addTrailingSlash && !path.endsWith("/") && !isFilePath(path)
+      ? `${path}/`
+      : path;
 
   const isAppPage = ({ page }: RouteDefinition) => appPages.has(page);
 

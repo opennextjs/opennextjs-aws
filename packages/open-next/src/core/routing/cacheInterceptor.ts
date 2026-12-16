@@ -14,7 +14,7 @@ import type {
   ResolvedRoute,
 } from "types/open-next";
 import type { CacheValue } from "types/overrides";
-import { decodePathParams } from "utils/normalize-path";
+import { decodePathParams, isFilePath } from "utils/normalize-path";
 import { emptyReadableStream, toReadableStream } from "utils/stream";
 
 import { isBinaryContentType } from "utils/binary";
@@ -32,6 +32,8 @@ import {
   OPEN_NEXT_CACHE_HEADER,
   PRERENDER_REVALIDATE_HEADER,
   fixCacheControlForError,
+  hasPreviewModeCookie,
+  resolveCacheControl,
 } from "utils/cacheHeaders";
 import {
   type RouteCacheManifests,
@@ -143,10 +145,12 @@ const MIDDLEWARE_SET_COOKIE_HEADER = "x-middleware-set-cookie";
  * Returns the headers stored in a cache entry, without the internal headers.
  *
  * The internal headers are `x-middleware-set-cookie` and `x-next-cache-tags`.
+ * The keys are lowercased so that the routing headers, also lowercase, replace them instead of being added
+ * next to them (see `applyResponseHeaders`).
  * The cache entry is not mutated as it could be shared (i.e. by an in-memory cache).
  *
  * @param headers The headers stored in the cache entry meta
- * @returns A copy of the headers without the internal headers
+ * @returns A copy of the headers without the internal headers, keyed by lowercase name
  */
 function getCachedResponseHeaders(
   headers: Meta["headers"],
@@ -161,7 +165,7 @@ function getCachedResponseHeaders(
     ) {
       continue;
     }
-    result[key] = value;
+    result[lowerKey] = value;
   }
   return result;
 }
@@ -169,7 +173,9 @@ function getCachedResponseHeaders(
 /**
  * Computes the cache headers of a response served from a cache entry.
  *
- * A revalidation is queued when the entry is stale, either from time or from a tag.
+ * A revalidation is queued when the entry is stale, either from time or from a tag. It is sent to the canonical
+ * path of the page, which has a trailing `/` with `trailingSlash` unless its last segment looks like a file
+ * (`isFilePath`): another path would be redirected and the page would never be revalidated.
  *
  * @param timing The time-based freshness of the entry
  * @param body The response body, used to compute the ETag
@@ -215,7 +221,9 @@ async function computeCacheControl(
     });
     if (isStale) {
       let url =
-        NextConfig.trailingSlash && revalidationPath !== "/"
+        NextConfig.trailingSlash &&
+        revalidationPath !== "/" &&
+        !isFilePath(revalidationPath)
           ? `${revalidationPath}/`
           : revalidationPath;
       if (NextConfig.basePath) {
@@ -508,12 +516,7 @@ export async function cacheInterceptor(
   if (event.method !== "GET" && event.method !== "HEAD") return event;
 
   // Check for Next.js preview mode cookies
-  const cookies = event.headers.cookie || "";
-  const hasPreviewData =
-    cookies.includes("__prerender_bypass") ||
-    cookies.includes("__next_preview_data");
-
-  if (hasPreviewData) {
+  if (hasPreviewModeCookie(event.headers.cookie)) {
     debug("Preview mode detected, passing through to handler");
     return event;
   }
@@ -608,13 +611,20 @@ export async function cacheInterceptor(
             revalidationPath,
             cacheKey,
           );
+          const storedHeaders = getCachedResponseHeaders(
+            cachedData.value.meta?.headers,
+          );
           return {
             type: "core",
             statusCode: cachedData.value.meta?.status ?? 307,
             body: emptyReadableStream(),
             headers: {
-              ...getCachedResponseHeaders(cachedData.value.meta?.headers),
+              ...storedHeaders,
               ...cacheControl,
+              [CACHE_CONTROL_HEADER]: resolveCacheControl(
+                storedHeaders[CACHE_CONTROL_HEADER],
+                cacheControl[CACHE_CONTROL_HEADER],
+              ),
             },
             isBase64Encoded: false,
           };

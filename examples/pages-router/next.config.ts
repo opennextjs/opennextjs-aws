@@ -11,6 +11,14 @@ const nextConfig: NextConfig = {
   output: "standalone",
   headers: async () => [
     {
+      source: "/cache-control/:path*",
+      headers: [{ key: "Cache-Control", value: "public, s-maxage=600" }],
+    },
+    {
+      source: "/api/cache-control/private",
+      headers: [{ key: "Cache-Control", value: "public, s-maxage=600" }],
+    },
+    {
       source: "/",
       headers: [
         {

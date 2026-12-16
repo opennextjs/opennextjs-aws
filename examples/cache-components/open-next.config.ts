@@ -9,4 +9,5 @@ export default {
       tagCache: "dynamodb-lite",
     },
   },
+  buildCommand: "npx turbo build",
 } satisfies OpenNextConfig;

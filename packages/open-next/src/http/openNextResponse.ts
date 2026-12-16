@@ -11,8 +11,11 @@ import { Transform } from "node:stream";
 import type { StreamCreator } from "types/open-next";
 import { debug, error as logError } from "../adapters/logger";
 import {
+  CACHE_CONTROL_HEADER,
   NEXTJS_CACHE_HEADER,
+  NO_STORE_CACHE_CONTROL,
   fixCacheControlForError,
+  resolveCacheControl,
 } from "../utils/cacheHeaders";
 import { parseHeaders, parseSetCookieHeader } from "./util";
 
@@ -197,15 +200,27 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
     return Object.keys(this.headers);
   }
 
-  // Only used directly in next@14+
+  /**
+   * Sends the status code and the headers.
+   *
+   * The initial headers (middleware and `next.config`) replace the handler headers with the default
+   * `"middleware"` priority (see `headersAndCookiesPriority`), and are replaced by them with `"handler"`.
+   * Under middleware priority, Cache-Control also preserves explicit handler storage and validation
+   * restrictions (see `resolveCacheControl`). A handler value equal to `NO_STORE_CACHE_CONTROL` is the
+   * Next.js dynamic default and is still replaced, unless `keepsNoStoreCacheControl` is set on the
+   * request context (draft mode request or API route).
+   *
+   * Only used directly in next@14+
+   */
   flushHeaders() {
     this.headersSent = true;
     // Initial headers should be merged with the new headers
     // These initial headers are the one created either in the middleware or in next.config.js
-    const mergeHeadersPriority =
-      globalThis.__openNextAls?.getStore()?.mergeHeadersPriority ??
-      "middleware";
+    const store = globalThis.__openNextAls?.getStore();
+    const mergeHeadersPriority = store?.mergeHeadersPriority ?? "middleware";
     if (this.initialHeaders) {
+      const handlerCacheControl = this.headers[CACHE_CONTROL_HEADER];
+      const initialCacheControl = this.initialHeaders[CACHE_CONTROL_HEADER];
       this.headers =
         mergeHeadersPriority === "middleware"
           ? {
@@ -216,6 +231,18 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
               ...this.initialHeaders,
               ...this.headers,
             };
+      if (
+        mergeHeadersPriority === "middleware" &&
+        handlerCacheControl !== undefined &&
+        initialCacheControl !== undefined &&
+        (store?.keepsNoStoreCacheControl ||
+          String(handlerCacheControl) !== NO_STORE_CACHE_CONTROL)
+      ) {
+        this.headers[CACHE_CONTROL_HEADER] = resolveCacheControl(
+          handlerCacheControl,
+          initialCacheControl,
+        );
+      }
       const initialCookies = parseSetCookieHeader(
         this.initialHeaders[SET_COOKIE_HEADER]?.toString(),
       );
@@ -259,7 +286,21 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
     return this.setHeader(key, newValue);
   }
 
-  // Might be used in next page api routes
+  /**
+   * Sets the status code and the given headers, then sends them.
+   *
+   * Every header goes through `setHeader` / `appendHeader`, so keys are lowercased, `Set-Cookie` is
+   * kept with the other cookies and the first `x-nextjs-cache` value is kept.
+   * Like Node.js, `headers` can be an object or a flat `[name, value, ...]` list. The given names
+   * replace any existing value. As in Node.js when headers were set before, the last of the object
+   * keys that differ only in case wins, a name repeated in a list gets all its values, and missing
+   * or empty names are skipped.
+   *
+   * @param statusCode The status code
+   * @param statusMessage The status message, or the headers when not a string
+   * @param headers The headers
+   * @return This response instance
+   */
   writeHead(
     statusCode: number,
     statusMessage?: string | undefined,
@@ -290,26 +331,32 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
         | OutgoingHttpHeader[]
         | undefined;
     }
-    const finalHeaders: OutgoingHttpHeaders = this.headers;
-    if (_headers) {
-      if (Array.isArray(_headers)) {
-        // headers may be an Array where the keys and values are in the same list. It is not a list of tuples. So, the even-numbered offsets are key values, and the odd-numbered offsets are the associated values.
-        for (let i = 0; i < _headers.length; i += 2) {
-          finalHeaders[_headers[i] as string] = _headers[i + 1] as
-            | string
-            | string[];
+    if (Array.isArray(_headers)) {
+      const listed = new Set<string>();
+      for (let i = 0; i < _headers.length; i += 2) {
+        const name = _headers[i];
+        const value = _headers[i + 1];
+        if (!name || value === undefined) {
+          continue;
         }
-      } else {
-        for (const key of Object.keys(_headers)) {
-          finalHeaders[key] = _headers[key];
+        const key = String(name).toLowerCase();
+        const headerValue = Array.isArray(value) ? value : String(value);
+        if (listed.has(key)) {
+          this.appendHeader(key, headerValue);
+        } else {
+          listed.add(key);
+          this.setHeader(key, headerValue);
+        }
+      }
+    } else if (_headers) {
+      for (const [name, value] of Object.entries(_headers)) {
+        if (name && value !== undefined) {
+          this.setHeader(name, Array.isArray(value) ? value : String(value));
         }
       }
     }
 
     this.statusCode = statusCode as number;
-    if (headers) {
-      this.headers = finalHeaders;
-    }
     this.flushHeaders();
     return this;
   }

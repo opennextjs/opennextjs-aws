@@ -395,6 +395,35 @@ describe("cacheInterceptor", () => {
     }
   });
 
+  // `/docs/v1.2/` is redirected to `/docs/v1.2`, the revalidation would get the redirect and never succeed
+  it.each([
+    ["/docs/v1.2", "/docs/v1.2"],
+    ["/v1.2/docs/", "/v1.2/docs/"],
+  ])(
+    "should revalidate %s at %s with trailingSlash",
+    async (url, revalidationUrl) => {
+      NextConfig.trailingSlash = true;
+      incrementalCache.get.mockResolvedValueOnce({
+        value: { type: "app", html: "Page", revalidate: 60 },
+        lastModified: new Date("2024-01-01T23:57:00Z").getTime(),
+      });
+
+      try {
+        await cacheInterceptor(
+          createEvent({ url, headers: { host: "example.com" } }),
+        );
+
+        expect(queue.send).toHaveBeenCalledWith(
+          expect.objectContaining({
+            MessageBody: expect.objectContaining({ url: revalidationUrl }),
+          }),
+        );
+      } finally {
+        NextConfig.trailingSlash = undefined;
+      }
+    },
+  );
+
   it("should take no action when tagCache lasModified is -1 for app type", async () => {
     const event = createEvent({
       url: "/albums",
@@ -541,6 +570,33 @@ describe("cacheInterceptor", () => {
     );
   });
 
+  it("preserves a stored private Cache-Control on a cached redirect", async () => {
+    incrementalCache.get.mockResolvedValueOnce({
+      value: {
+        type: "redirect",
+        body: "{}",
+        meta: { headers: { "Cache-Control": "private, no-store" } },
+      },
+    });
+    const result = await cacheInterceptor(createEvent({ url: "/albums" }));
+    expect(result.headers["cache-control"]).toBe("private, no-store");
+    expect(result.headers).not.toHaveProperty("Cache-Control");
+  });
+
+  // Guard: cached route handler headers are spread after the computed Cache-Control
+  it("keeps a stored Cache-Control on a cached route handler", async () => {
+    incrementalCache.get.mockResolvedValueOnce({
+      value: {
+        type: "route",
+        body: "{}",
+        meta: { headers: { "Cache-Control": "private, no-store" } },
+      },
+    });
+    const result = await cacheInterceptor(createEvent({ url: "/albums" }));
+    expect(result.headers["cache-control"]).toBe("private, no-store");
+    expect(result.headers).not.toHaveProperty("Cache-Control");
+  });
+
   describe("internal headers stored in the cache entry", () => {
     const internalHeaders = {
       "x-next-cache-tags": "_N_T_/layout,_N_T_/albums",
@@ -638,6 +694,31 @@ describe("cacheInterceptor", () => {
         "session=secret; Path=/; HttpOnly",
       );
     });
+  });
+
+  it("should lowercase the header keys stored in the cache entry", async () => {
+    incrementalCache.get.mockResolvedValueOnce({
+      value: {
+        type: "app",
+        html: "Hello, world!",
+        meta: {
+          headers: {
+            "Content-Security-Policy": "script-src 'sha256-abc'",
+            "X-Next-Cache-Tags": "_N_T_/layout",
+          },
+        },
+      },
+    });
+
+    const result = await cacheInterceptor(createEvent({ url: "/albums" }));
+
+    expect(result.headers).toEqual(
+      expect.objectContaining({
+        "content-security-policy": "script-src 'sha256-abc'",
+      }),
+    );
+    expect(result.headers).not.toHaveProperty("Content-Security-Policy");
+    expect(result.headers).not.toHaveProperty("X-Next-Cache-Tags");
   });
 
   it("should take no action when cache returns unrecognized type", async () => {

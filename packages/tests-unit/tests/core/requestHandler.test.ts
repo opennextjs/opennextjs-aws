@@ -1,7 +1,9 @@
+import { HtmlPages } from "@opennextjs/aws/adapters/config/index.js";
 import {
   handleNoFallbackError,
-  splitRoutingHeaders,
+  openNextHandler,
 } from "@opennextjs/aws/core/requestHandler.js";
+import routingHandler from "@opennextjs/aws/core/routingHandler.js";
 import type { RoutingResult } from "@opennextjs/aws/types/open-next.js";
 import { vi } from "vitest";
 
@@ -30,6 +32,9 @@ vi.mock("@opennextjs/aws/core/routeMatchMetadata.js", () => ({
 vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
   NEXT_DIR: "/var/task/.next",
   NextConfig: {},
+  PrerenderManifest: {},
+  HtmlPages: [],
+  BuildId: "build-id",
   AppPathRoutesManifest: {},
   AppPathsManifest: {},
   PagesManifest: {
@@ -42,13 +47,31 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => ({
   },
 }));
 
-// The routing reads manifests which are not needed by `handleNoFallbackError`.
+// The routing reads manifests which are not needed by these tests.
 vi.mock("@opennextjs/aws/core/routingHandler.js", () => ({
   default: vi.fn(),
+  INTERNAL_EVENT_REQUEST_ID: "x-opennext-request-id",
+  INTERNAL_HEADER_INITIAL_URL: "x-opennext-initial-url",
+  INTERNAL_HEADER_RESOLVED_ROUTES: "x-opennext-resolved-routes",
+  INTERNAL_HEADER_REWRITE_STATUS_CODE: "x-opennext-rewrite-status-code",
   MIDDLEWARE_HEADER_PREFIX: "x-middleware-response-",
   MIDDLEWARE_HEADER_PREFIX_LEN: "x-middleware-response-".length,
   NEXT_CONFIG_HEADER_PREFIX: "x-opennext-next-config-response-",
   NEXT_CONFIG_HEADER_PREFIX_LEN: "x-opennext-next-config-response-".length,
+  // Minimal version of the real split, which is tested in `routingHandler.test.ts`.
+  splitRoutingHeaders: (headers: Record<string, string>) => {
+    const prefix = "x-opennext-next-config-response-";
+    const requestHeaders: Record<string, string> = {};
+    const responseHeaders: Record<string, string> = {};
+    for (const [key, value] of Object.entries(headers)) {
+      if (key.startsWith(prefix)) {
+        responseHeaders[key.slice(prefix.length)] = value;
+      } else {
+        requestHeaders[key] = value;
+      }
+    }
+    return { requestHeaders, responseHeaders };
+  },
 }));
 
 class NoFallbackError extends Error {}
@@ -480,64 +503,125 @@ describe("handleNoFallbackError", () => {
   });
 });
 
-describe("splitRoutingHeaders", () => {
-  it("does not let a next.config header overwrite the request header of the same name", () => {
-    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
-      "content-security-policy": "script-src 'nonce-abc' 'strict-dynamic'",
-      "x-opennext-next-config-response-content-security-policy":
-        "frame-ancestors 'none'",
-    });
-
-    expect(responseHeaders).toEqual({
-      "content-security-policy": "frame-ancestors 'none'",
-    });
-    expect(requestHeaders).toEqual({
-      "content-security-policy": "script-src 'nonce-abc' 'strict-dynamic'",
-    });
+describe("openNextHandler request context", () => {
+  beforeEach(() => {
+    vi.stubGlobal("openNextConfig", {});
+    vi.stubGlobal("__next_route_preloader", async () => {});
   });
 
-  it("copies a middleware response header onto the request headers", () => {
-    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
-      "x-foo": "from the client",
-      "x-middleware-response-x-foo": "from the middleware",
-    });
-
-    expect(responseHeaders).toEqual({ "x-foo": "from the middleware" });
-    expect(requestHeaders).toEqual({ "x-foo": "from the middleware" });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(routingHandler).mockReset();
+    nextHandler.mockReset();
   });
 
-  it("gives the response the next.config value and the request the middleware value when both are set", () => {
-    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
-      "x-opennext-next-config-response-x-foo": "next.config",
-      "x-middleware-response-x-foo": "middleware",
-    });
+  it.each([
+    ["route", "/download/[id]", true],
+    ["page", "/api/reports/[id]", true],
+    ["app", "/api/status", false],
+    ["page", "/account", false],
+  ] as const)(
+    "applies the dynamic default exception by resolved route kind (%s %s)",
+    async (type, route, isApi) => {
+      const configured = "public, s-maxage=600";
+      const explicit =
+        "private, no-cache, no-store, max-age=0, must-revalidate";
+      vi.mocked(routingHandler).mockResolvedValue({
+        ...routingResult,
+        internalEvent: {
+          ...routingResult.internalEvent,
+          headers: {
+            "x-opennext-next-config-response-cache-control": configured,
+          },
+        },
+        resolvedRoutes: [{ type, route }],
+      });
+      nextHandler.mockImplementation((_req, res) => {
+        res.setHeader("Cache-Control", explicit);
+        res.end();
+      });
+      const result = await openNextHandler(routingResult.internalEvent);
+      expect(result.headers["cache-control"]).toBe(
+        isApi ? explicit : configured,
+      );
+    },
+  );
 
-    expect(responseHeaders).toEqual({ "x-foo": "next.config" });
-    expect(requestHeaders).toEqual({ "x-foo": "middleware" });
-  });
+  it.each([
+    ["HTML", "private, no-store"],
+    ["HIT", "no-cache, s-maxage=60"],
+    ["STALE", "private, s-maxage=60"],
+  ])(
+    "preserves Cache-Control on the final %s response",
+    async (kind, policy) => {
+      const path = routingResult.internalEvent.rawPath;
+      vi.stubGlobal("queue", { send: vi.fn().mockResolvedValue(undefined) });
+      if (kind === "HTML") HtmlPages.push(path);
+      try {
+        vi.mocked(routingHandler).mockResolvedValue({
+          ...routingResult,
+          internalEvent: {
+            ...routingResult.internalEvent,
+            headers: {
+              "x-opennext-next-config-response-cache-control":
+                "public, s-maxage=300",
+            },
+          },
+        });
+        nextHandler.mockImplementation((_req, res) => {
+          if (kind !== "HTML") {
+            globalThis.__openNextAls.getStore().lastModified = Date.now();
+            res.setHeader("x-nextjs-cache", kind);
+          }
+          res.setHeader("Cache-Control", policy);
+          res.end();
+        });
+        const result = await openNextHandler(routingResult.internalEvent);
+        expect(result.headers["cache-control"]).toBe(policy);
+      } finally {
+        if (kind === "HTML") HtmlPages.pop();
+      }
+    },
+  );
 
-  it("keeps headers without a prefix on the request only", () => {
-    const { requestHeaders, responseHeaders } = splitRoutingHeaders({
-      "content-type": "text/html",
-    });
-
-    expect(responseHeaders).toEqual({});
-    expect(requestHeaders).toEqual({ "content-type": "text/html" });
-  });
-
-  it("does not modify the event headers", () => {
-    const eventHeaders: Record<string, string | string[]> = {
-      "x-foo": "from the client",
-      "x-middleware-response-x-foo": "middleware",
-      "x-opennext-next-config-response-x-bar": "next.config",
+  /**
+   * Runs `openNextHandler` and returns the request context seen by Next.js.
+   *
+   * @param cookie The `cookie` request header, none when undefined
+   * @returns The request context when Next.js handles the request
+   */
+  async function getRequestContext(cookie?: string) {
+    const internalEvent = {
+      ...routingResult.internalEvent,
+      headers: cookie === undefined ? {} : { cookie },
     };
-
-    splitRoutingHeaders(eventHeaders);
-
-    expect(eventHeaders).toEqual({
-      "x-foo": "from the client",
-      "x-middleware-response-x-foo": "middleware",
-      "x-opennext-next-config-response-x-bar": "next.config",
+    vi.mocked(routingHandler).mockResolvedValue({
+      ...routingResult,
+      internalEvent,
     });
-  });
+    let context: Record<string, unknown> | undefined;
+    nextHandler.mockImplementation((_req, res) => {
+      context = { ...globalThis.__openNextAls.getStore() };
+      res.end();
+    });
+
+    await openNextHandler(internalEvent);
+
+    return context;
+  }
+
+  it.each([
+    [undefined, false],
+    ["session=1", false],
+    ["session=1; __prerender_bypass=abc", true],
+    ["__next_preview_data=abc", true],
+  ])(
+    "sets keepsNoStoreCacheControl from the cookie header on a page (%s)",
+    async (cookie, expected) => {
+      const context = await getRequestContext(cookie);
+
+      expect(context?.keepsNoStoreCacheControl).toBe(expected);
+      expect(context?.mergeHeadersPriority).toBe("middleware");
+    },
+  );
 });

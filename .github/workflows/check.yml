@@ -17,5 +17,15 @@ jobs:
             - uses: ./.github/actions/setup
             - uses: ./.github/actions/lint
             - uses: ./.github/actions/test
+
+    # Runs in parallel with the lint and unit tests
+    e2e-local:
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+            - uses: ./.github/actions/setup
             - uses: ./.github/actions/local/build
             - uses: ./.github/actions/local/e2e

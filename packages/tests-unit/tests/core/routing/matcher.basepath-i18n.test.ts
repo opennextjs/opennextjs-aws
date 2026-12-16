@@ -41,6 +41,11 @@ function createEvent(rawPath: string): InternalEvent {
   };
 }
 
+const frenchPreferences = {
+  headers: { "accept-language": "fr" },
+  cookies: { NEXT_LOCALE: "fr" },
+};
+
 // Routes have the shape Next.js generates with `basePath: "/docs"` and i18n: the locale follows the basePath.
 describe("getNextConfigHeaders with basePath and i18n", () => {
   const configHeaders = [
@@ -60,6 +65,23 @@ describe("getNextConfigHeaders with basePath and i18n", () => {
       );
     },
   );
+
+  it("should match a path without a locale with the default locale", () => {
+    const localeHeaders = [
+      {
+        source: "/docs/:nextInternalLocale(en|en\\-US|fr)/pricing",
+        regex: "^/docs(?:/(en|en\\-US|fr))/pricing(?:/)?$",
+        headers: [{ key: "Content-Language", value: ":nextInternalLocale" }],
+      },
+    ];
+
+    expect(
+      getNextConfigHeaders(
+        { ...createEvent("/docs/pricing"), ...frenchPreferences },
+        localeHeaders,
+      ),
+    ).toEqual({ "content-language": "en" });
+  });
 
   it.each(["/docs/public", "/admin"])(
     "should not apply the headers to %s",
@@ -115,7 +137,10 @@ describe("handleRewrites with basePath and i18n", () => {
     },
   );
 
-  it("should keep the locale when rewriting to a page", () => {
+  it.each([
+    ["/docs/about", "/docs/en/company"],
+    ["/docs/fr/about", "/docs/fr/company"],
+  ])("should rewrite %s to %s", (rawPath, expectedPath) => {
     const rewrites = [
       {
         source: "/docs/:nextInternalLocale(en|en\\-US|fr)/about",
@@ -125,10 +150,10 @@ describe("handleRewrites with basePath and i18n", () => {
     ];
 
     const { internalEvent } = handleRewrites(
-      createEvent("/docs/fr/about"),
+      { ...createEvent(rawPath), ...frenchPreferences },
       rewrites,
     );
 
-    expect(internalEvent.rawPath).toBe("/docs/fr/company");
+    expect(internalEvent.rawPath).toBe(expectedPath);
   });
 });

@@ -13,6 +13,7 @@ import { compareSemver } from "utils/semver";
 
 import { NextConfig } from "config/index";
 import type { OpenNextHandlerOptions } from "types/overrides";
+import { hasPreviewModeCookie } from "utils/cacheHeaders";
 import { debug, error } from "../adapters/logger";
 import { patchAsyncStorage } from "./patchAsyncStorage";
 import { getRouteMatchMetadata } from "./routeMatchMetadata";
@@ -28,10 +29,7 @@ import routingHandler, {
   INTERNAL_HEADER_REWRITE_STATUS_CODE,
   INTERNAL_HEADER_INITIAL_URL,
   INTERNAL_HEADER_RESOLVED_ROUTES,
-  MIDDLEWARE_HEADER_PREFIX,
-  MIDDLEWARE_HEADER_PREFIX_LEN,
-  NEXT_CONFIG_HEADER_PREFIX,
-  NEXT_CONFIG_HEADER_PREFIX_LEN,
+  splitRoutingHeaders,
 } from "./routingHandler";
 import { requestHandler, setNextjsPrebundledReact } from "./util";
 
@@ -43,40 +41,6 @@ globalThis.__openNextAls = new AsyncLocalStorage();
 //#override patchAsyncStorage
 patchAsyncStorage();
 //#endOverride
-
-/**
- * Splits the headers of a routed event into the request and response headers.
- *
- * The routing adds the middleware and `next.config` response headers to the event with a prefix each (see
- * `applyResponseHeaders`). As in Next.js, both go on the response but only the middleware headers go on the request:
- * a `Content-Security-Policy` from `next.config` must not replace the one, holding the script nonce, that the
- * middleware set on the request.
- *
- * @param eventHeaders The headers of the routed event, not modified
- * @returns The headers to send to Next.js and the headers to set on the response
- */
-export function splitRoutingHeaders(eventHeaders: HeaderRecord): {
-  requestHeaders: HeaderRecord;
-  responseHeaders: HeaderRecord;
-} {
-  const requestHeaders: HeaderRecord = {};
-  const middlewareHeaders: HeaderRecord = {};
-  const nextConfigHeaders: HeaderRecord = {};
-  for (const [key, value] of Object.entries(eventHeaders)) {
-    if (key.startsWith(MIDDLEWARE_HEADER_PREFIX)) {
-      middlewareHeaders[key.slice(MIDDLEWARE_HEADER_PREFIX_LEN)] = value;
-    } else if (key.startsWith(NEXT_CONFIG_HEADER_PREFIX)) {
-      nextConfigHeaders[key.slice(NEXT_CONFIG_HEADER_PREFIX_LEN)] = value;
-    } else {
-      requestHeaders[key] = value;
-    }
-  }
-  return {
-    requestHeaders: { ...requestHeaders, ...middlewareHeaders },
-    // The routing already dropped the `next.config` headers that must not take precedence.
-    responseHeaders: { ...middlewareHeaders, ...nextConfigHeaders },
-  };
-}
 
 export async function openNextHandler(
   internalEvent: InternalEvent,
@@ -239,6 +203,9 @@ export async function openNextHandler(
       const store = globalThis.__openNextAls.getStore();
       if (store) {
         store.mergeHeadersPriority = mergeHeadersPriority;
+        store.keepsNoStoreCacheControl =
+          hasPreviewModeCookie(preprocessedEvent.headers.cookie) ||
+          isApiRoute(routingResult.resolvedRoutes[0]);
       }
 
       const req = new IncomingMessage(reqProps);
@@ -341,6 +308,23 @@ async function processRequest(
       await tryRenderError("500", res, routingResult.internalEvent);
     }
   }
+}
+
+/**
+ * Identifies API handlers from the route selected after rewrites.
+ *
+ * Next.js never sets its dynamic default `Cache-Control` on those, so a `NO_STORE_CACHE_CONTROL`
+ * value there is explicit.
+ *
+ * @param match The selected route candidate, if known
+ * @return Whether the candidate is an App Router route handler or a Pages API route
+ */
+function isApiRoute(match: ResolvedRoute | undefined): boolean {
+  return (
+    match?.type === "route" ||
+    (match?.type === "page" &&
+      (match.route === "/api" || match.route.startsWith("/api/")))
+  );
 }
 
 // Rendering attempts (including the initial one) when falling through `fallback: false` routes.
