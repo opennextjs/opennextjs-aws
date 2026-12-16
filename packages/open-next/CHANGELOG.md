@@ -1,5 +1,76 @@
 # open-next
 
+## 4.3.1
+
+### Patch Changes
+
+- [#1415](https://github.com/opennextjs/opennextjs-aws/pull/1415) [`c542cdc`](https://github.com/opennextjs/opennextjs-aws/commit/c542cdc5be664cb0ee162e5addf8a550520b8da6) Thanks [@vicb](https://github.com/vicb)! - chore: bump Next.js dependencies
+
+  Bump Next.js dependencies following [the security release on Dec 15](https://nextjs.org/blog/december-2026-security-release)
+
+  - Next.js 15.5.31 and 16.5.2
+  - sharp to 0.35.6 in the image optimization function
+
+- [#1416](https://github.com/opennextjs/opennextjs-aws/pull/1416) [`dce17f5`](https://github.com/opennextjs/opennextjs-aws/commit/dce17f5e2cb8aa4bad0916d458bf692d680525c2) Thanks [@vicb](https://github.com/vicb)! - fix: use the canonical pathname for data requests and file-like paths with `trailingSlash`
+
+  With `trailingSlash: true`:
+
+  - A data request (`/_next/data/<buildId>/<path>.json`) is now routed with the pathname of its route, including the trailing slash, as in Next.js.
+  - A path whose last segment looks like a file (e.g. `/docs/v1.2/`) is now redirected to remove the trailing slash. A file name uses the same definition as Next.js (e.g. `/a~.txt` no longer gets a trailing slash), and ISR revalidations and forwarded Server Actions target such paths without a trailing slash.
+
+  Without `trailingSlash`, the data request for the index page with a `basePath` (`<basePath>/_next/data/<buildId>/index.json`) is no longer redirected to the page.
+
+- [#1419](https://github.com/opennextjs/opennextjs-aws/pull/1419) [`d5f37a8`](https://github.com/opennextjs/opennextjs-aws/commit/d5f37a8bb167ac8b80a6ffc5f5a39065389e0e53) Thanks [@vicb](https://github.com/vicb)! - fix: decode the percent-encoded unreserved characters of the pathname before routing
+
+  A pathname and the same pathname with a percent-encoded unreserved character (`A-Z a-z 0-9 - . _ ~`) are equivalent, e.g. `/docs/s%65cret` and `/docs/secret` (see [RFC 3986](https://datatracker.ietf.org/doc/html/rfc3986#section-6.2.2.2)). They were not handled as a single pathname:
+
+  - Next.js decodes the route params, so both select `/docs/[slug]` with the same slug, but the middleware and the `headers`, `redirects` and `rewrites` of `next.config` received two different pathnames,
+  - the rest of a route is matched as received, so `/d%6Fcs/secret` did not select `/docs/[slug]`.
+
+  These characters are now decoded before a request is routed: the middleware, the `next.config` routes and Next.js all receive `/docs/secret`.
+
+  Notes:
+
+  - The other escapes are not decoded (e.g. `%2F`, `%40`, `%20`, `%C3%A9`, `%25`), only uppercased (`%c3%a9` -> `%C3%A9`). A middleware that compares a pathname containing such characters should compare the decoded pathname. Check the route params instead when the pathname can contain an encoded `/`: `/files/private%2Fsalary.pdf` decodes to `/files/private/salary.pdf` but selects `/files/[...path]` with the single segment `private/salary.pdf`.
+  - A middleware check or a `next.config` rule written with lowercase escapes (e.g. `/caf%c3%a9`) must use uppercase escapes (`/caf%C3%A9`).
+  - The route params are already decoded: decoding them again turns `/docs/s%2565cret` into `secret`.
+  - A pathname with a `%` that does not start an escape (e.g. `/docs/%ZZ`) is routed as received.
+  - A route can now be reached through an encoded spelling of its static segments: `/%61bout` serves `/about`, it was a 404. Rules that compare the pathname in front of the app (e.g. a firewall or a proxy) should decode it first.
+
+- [#1406](https://github.com/opennextjs/opennextjs-aws/pull/1406) [`f3f91b3`](https://github.com/opennextjs/opennextjs-aws/commit/f3f91b358159ece0e07f9814c41144d1c25ddd63) Thanks [@Adnan-Husayn](https://github.com/Adnan-Husayn)! - fix: respect `headersAndCookiesPriority` on cache-interception results
+
+  With `dangerous.enableCacheInterception`, `next.config` and middleware headers always overwrote the headers of the cached response, ignoring `headersAndCookiesPriority: () => "handler"`. The option is now honored, as it already was on the server path, and receives the same event (including the middleware response headers).
+
+  `set-cookie` headers from the middleware and `next.config` are now merged with the cached cookies instead of replacing them.
+
+- [#1417](https://github.com/opennextjs/opennextjs-aws/pull/1417) [`36496b7`](https://github.com/opennextjs/opennextjs-aws/commit/36496b78752f90d3b4006d72d89b0d7a52f6a819) Thanks [@vicb](https://github.com/vicb)! - fix: keep a private `Cache-Control` set by a page or route over the middleware and `next.config` headers
+
+  The `Cache-Control` from the middleware or the `next.config` `headers()` replaced the one set by the page or route. A per-user response marked `Cache-Control: private, no-store` by `getServerSideProps`, `getInitialProps`, an API route or an App Router route handler, or a draft mode page, could then be sent with a cacheable value (e.g. `public, s-maxage=600`) and stored by a CDN.
+
+  With the default middleware priority, unqualified `private` (no shared storage), `no-store` (no storage), and `no-cache` (validate before reuse) restrictions from either source are preserved. For example, `public, no-cache` from `next.config` cannot weaken a handler's `private, no-store`.
+
+  The same restrictions are now also kept when OpenNext sets its own cache policy afterwards: the public policy of static HTML pages, the shortened `s-maxage` of ISR cache hits and stale responses, and the routing headers applied to responses served by the cache interceptor (`enableCacheInterception`).
+
+  On pages outside draft mode, `private, no-cache, no-store, max-age=0, must-revalidate` is indistinguishable from Next.js's dynamic default. Middleware or `next.config` can still replace that exact string even when the page sets it explicitly. Use `private, no-store` for per-user pages. This exception does not apply to recognized Pages API routes or App Router route handlers.
+
+  Headers passed to `res.writeHead()` now go through the same merge, and a `Set-Cookie` passed there is no longer dropped.
+
+  Other behaviour changes that follow from this:
+
+  - A handler `no-cache` now wins over a middleware or `next.config` `public, s-maxage=600`, so a CDN revalidates the response on every request.
+  - A middleware or `next.config` `private` or `no-store` now wins over the public policy of static HTML pages.
+  - An ISR response with `private` or `no-cache` keeps its `Cache-Control` instead of getting the shortened `s-maxage`.
+
+  With `headersAndCookiesPriority` returning `"handler"`, the handler `Cache-Control` still wins outright.
+
+- [#1418](https://github.com/opennextjs/opennextjs-aws/pull/1418) [`22a8037`](https://github.com/opennextjs/opennextjs-aws/commit/22a8037c0595215700ee244b94add137e914173c) Thanks [@vicb](https://github.com/vicb)! - fix: route a path without a locale with the default locale
+
+  With i18n, a path without a locale (e.g. `/pricing`) is now routed with the domain default locale or `i18n.defaultLocale`, as in Next.js 15 and 16.
+
+- [#1229](https://github.com/opennextjs/opennextjs-aws/pull/1229) [`20218a0`](https://github.com/opennextjs/opennextjs-aws/commit/20218a0a2626dde32f1ff9b1dbf1dd0f2bc31528) Thanks [@rome2o](https://github.com/rome2o)! - fix: render the app's 404 page for Pages Router `notFound: true` results regardless of the working directory
+
+  When a Pages Router `getServerSideProps` or `getStaticProps` returned `{ notFound: true }` in runtimes where the working directory differs from the server directory, Next.js served a bare `This page could not be found` response instead of the app's 404 page. The router server context is now also registered under the build-time project directory so the 404 page is rendered.
+
 ## 4.3.0
 
 ### Minor Changes
