@@ -32,6 +32,8 @@ import {
   OPEN_NEXT_CACHE_HEADER,
   PRERENDER_REVALIDATE_HEADER,
   fixCacheControlForError,
+  hasPreviewModeCookie,
+  resolveCacheControl,
 } from "utils/cacheHeaders";
 import {
   type RouteCacheManifests,
@@ -514,12 +516,7 @@ export async function cacheInterceptor(
   if (event.method !== "GET" && event.method !== "HEAD") return event;
 
   // Check for Next.js preview mode cookies
-  const cookies = event.headers.cookie || "";
-  const hasPreviewData =
-    cookies.includes("__prerender_bypass") ||
-    cookies.includes("__next_preview_data");
-
-  if (hasPreviewData) {
+  if (hasPreviewModeCookie(event.headers.cookie)) {
     debug("Preview mode detected, passing through to handler");
     return event;
   }
@@ -614,13 +611,20 @@ export async function cacheInterceptor(
             revalidationPath,
             cacheKey,
           );
+          const storedHeaders = getCachedResponseHeaders(
+            cachedData.value.meta?.headers,
+          );
           return {
             type: "core",
             statusCode: cachedData.value.meta?.status ?? 307,
             body: emptyReadableStream(),
             headers: {
-              ...getCachedResponseHeaders(cachedData.value.meta?.headers),
+              ...storedHeaders,
               ...cacheControl,
+              [CACHE_CONTROL_HEADER]: resolveCacheControl(
+                storedHeaders[CACHE_CONTROL_HEADER],
+                cacheControl[CACHE_CONTROL_HEADER],
+              ),
             },
             isBase64Encoded: false,
           };

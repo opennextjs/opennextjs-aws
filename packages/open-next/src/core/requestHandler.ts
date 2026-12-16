@@ -13,6 +13,7 @@ import { compareSemver } from "utils/semver";
 
 import { NextConfig } from "config/index";
 import type { OpenNextHandlerOptions } from "types/overrides";
+import { hasPreviewModeCookie } from "utils/cacheHeaders";
 import { debug, error } from "../adapters/logger";
 import { patchAsyncStorage } from "./patchAsyncStorage";
 import { getRouteMatchMetadata } from "./routeMatchMetadata";
@@ -202,6 +203,9 @@ export async function openNextHandler(
       const store = globalThis.__openNextAls.getStore();
       if (store) {
         store.mergeHeadersPriority = mergeHeadersPriority;
+        store.keepsNoStoreCacheControl =
+          hasPreviewModeCookie(preprocessedEvent.headers.cookie) ||
+          isApiRoute(routingResult.resolvedRoutes[0]);
       }
 
       const req = new IncomingMessage(reqProps);
@@ -304,6 +308,23 @@ async function processRequest(
       await tryRenderError("500", res, routingResult.internalEvent);
     }
   }
+}
+
+/**
+ * Identifies API handlers from the route selected after rewrites.
+ *
+ * Next.js never sets its dynamic default `Cache-Control` on those, so a `NO_STORE_CACHE_CONTROL`
+ * value there is explicit.
+ *
+ * @param match The selected route candidate, if known
+ * @return Whether the candidate is an App Router route handler or a Pages API route
+ */
+function isApiRoute(match: ResolvedRoute | undefined): boolean {
+  return (
+    match?.type === "route" ||
+    (match?.type === "page" &&
+      (match.route === "/api" || match.route.startsWith("/api/")))
+  );
 }
 
 // Rendering attempts (including the initial one) when falling through `fallback: false` routes.

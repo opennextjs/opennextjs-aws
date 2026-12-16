@@ -102,6 +102,15 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      // For: cache-control.test.ts
+      {
+        source: "/cache-control/:path*",
+        headers: [{ key: "Cache-Control", value: "public, s-maxage=600" }],
+      },
+      {
+        source: "/api/cache-control/private",
+        headers: [{ key: "Cache-Control", value: "public, s-maxage=600" }],
+      },
       // For: headers.test.ts, it must not replace the nonce policy the proxy sets on the request.
       {
         source: "/headers/nonce",

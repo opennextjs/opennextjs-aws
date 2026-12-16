@@ -16,7 +16,11 @@ import type {
 
 import type { AssetResolver } from "types/overrides";
 import { debug, error } from "../adapters/logger";
-import { NO_STORE_CACHE_CONTROL } from "../utils/cacheHeaders";
+import {
+  CACHE_CONTROL_HEADER,
+  NO_STORE_CACHE_CONTROL,
+  resolveCacheControl,
+} from "../utils/cacheHeaders";
 import { emptyReadableStream } from "../utils/stream";
 import { cacheInterceptor } from "./routing/cacheInterceptor";
 import { detectLocale } from "./routing/i18n";
@@ -467,6 +471,7 @@ export default async function routingHandler(
       const interceptedEvent = eventOrResult;
       eventOrResult = await cacheInterceptor(interceptedEvent, resolvedRoutes);
       if (isInternalResult(eventOrResult)) {
+        const cachedPolicy = eventOrResult.headers[CACHE_CONTROL_HEADER];
         applyResponseHeaders(
           eventOrResult,
           nextConfigHeaders,
@@ -477,6 +482,13 @@ export default async function routingHandler(
             middlewareHeaders,
           ),
         );
+        // The routing headers never remove the cached `cache-control`
+        if (cachedPolicy !== undefined) {
+          eventOrResult.headers[CACHE_CONTROL_HEADER] = resolveCacheControl(
+            cachedPolicy,
+            eventOrResult.headers[CACHE_CONTROL_HEADER],
+          );
+        }
         return eventOrResult;
       }
     }

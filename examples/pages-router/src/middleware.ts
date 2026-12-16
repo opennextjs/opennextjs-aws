@@ -16,6 +16,18 @@ export function middleware(request: NextRequest) {
     return NextResponse.rewrite(url);
   }
 
+  // For: cache-control.test.ts (`trailingSlash` is enabled)
+  if (pathname === "/cache-control-middleware/ssr/") {
+    return NextResponse.next({
+      headers: { "cache-control": "public, s-maxage=300" },
+    });
+  }
+  if (pathname === "/cache-control-middleware/gate/") {
+    return NextResponse.next({
+      headers: { "cache-control": "private, no-store" },
+    });
+  }
+
   return NextResponse.next({
     headers: {
       "x-from-middleware": "true",
@@ -27,5 +39,10 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/rewrite-client-path/:path*", "/revalidate/:path*"],
+  matcher: [
+    "/",
+    "/rewrite-client-path/:path*",
+    "/revalidate/:path*",
+    "/cache-control-middleware/:path*",
+  ],
 };

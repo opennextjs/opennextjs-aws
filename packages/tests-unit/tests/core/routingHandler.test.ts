@@ -550,6 +550,35 @@ describe("routingHandler", () => {
       );
     });
 
+    it.each([
+      ["private, no-store", "public, s-maxage=300", "private, no-store"],
+      ["no-cache", "private", "private, no-cache"],
+      ["s-maxage=60", "public, s-maxage=300", "public, s-maxage=300"],
+    ])(
+      "merges cache hit %s with routing policy %s",
+      async (cached, configured, expected) => {
+        vi.stubGlobal("openNextConfig", {
+          dangerous: { enableCacheInterception: true },
+        });
+        configHeaders[0].headers.push({
+          key: "Cache-Control",
+          value: configured,
+        });
+        cacheInterceptor.mockResolvedValue({
+          type: "core",
+          statusCode: 200,
+          headers: { "cache-control": cached },
+          body: new ReadableStream(),
+          isBase64Encoded: false,
+        });
+        const result = (await routingHandler(
+          createEvent("/catalog/new/alpha/a"),
+          {},
+        )) as InternalResult;
+        expect(result.headers["cache-control"]).toBe(expected);
+      },
+    );
+
     it("strips next.config response headers sent by the client", async () => {
       configHeaders.length = 0;
       const event = createEvent("/catalog/new/alpha/a");
