@@ -199,3 +199,259 @@ describe("OpenNextNodeResponse setHeader", () => {
     expect(res.getHeader("cache-control")).toBe("s-maxage=2");
   });
 });
+
+describe("OpenNextNodeResponse writeHead", () => {
+  it("keeps a Set-Cookie with the other cookies", () => {
+    const { res, preludes } = setup();
+
+    res.writeHead(200, { "Set-Cookie": "session=1" });
+
+    expect(preludes[0].cookies).toEqual(["session=1", "mw=1"]);
+  });
+
+  it("replaces a previous value and keeps every value repeated in a flat list", () => {
+    const { res, preludes } = setup();
+    res.setHeader("set-cookie", "old=1");
+
+    res.writeHead(200, ["Set-Cookie", "a=1", "Set-Cookie", "b=2"]);
+
+    expect(preludes[0].cookies).toEqual(["a=1", "b=2", "mw=1"]);
+  });
+
+  it("keeps the last of the object keys that differ only in case", () => {
+    const { res, preludes } = setup();
+
+    res.writeHead(200, {
+      "Cache-Control": "private, no-store",
+      "cache-control": "public, s-maxage=60",
+    });
+
+    expect(preludes[0].headers["cache-control"]).toBe("public, s-maxage=60");
+  });
+
+  it("skips missing and empty names in a flat list", () => {
+    const { res, preludes } = setup();
+
+    res.writeHead(200, [
+      "",
+      "empty",
+      undefined as unknown as string,
+      "missing",
+      "X-A",
+      "1",
+    ]);
+
+    expect(preludes[0].headers["x-a"]).toBe("1");
+    expect(Object.keys(preludes[0].headers)).not.toContain("");
+    expect(Object.keys(preludes[0].headers)).not.toContain("undefined");
+  });
+
+  it("keeps the first x-nextjs-cache value", () => {
+    const { res } = setup();
+    res.setHeader("x-nextjs-cache", "STALE");
+
+    res.writeHead(200, { "X-Nextjs-Cache": "HIT" });
+
+    expect(res.getHeader("x-nextjs-cache")).toBe("STALE");
+  });
+
+  it("converts numbers and skips undefined values", () => {
+    const { res, preludes } = setup();
+
+    res.writeHead(200, "OK", {
+      "Content-Length": 12,
+      "X-Undefined": undefined,
+    });
+
+    expect(preludes[0].statusCode).toBe(200);
+    expect(preludes[0].headers["content-length"]).toBe("12");
+    expect(preludes[0].headers).not.toHaveProperty("x-undefined");
+  });
+});
+
+describe("OpenNextNodeResponse initial headers", () => {
+  const CONFIG_CACHE_CONTROL = "public, s-maxage=600";
+
+  /**
+   * Creates a response with initial (middleware / next.config) headers.
+   *
+   * @param context The request context, no `__openNextAls` store when undefined
+   * @param initialHeaders The initial headers
+   * @returns The response and the preludes passed to `writeHeaders`
+   */
+  function setupInitial(
+    context?: {
+      mergeHeadersPriority?: "middleware" | "handler";
+      keepsNoStoreCacheControl?: boolean;
+    },
+    initialHeaders: Record<string, string> = {
+      "cache-control": CONFIG_CACHE_CONTROL,
+      "x-initial": "1",
+      "set-cookie": "mw=1",
+    },
+  ) {
+    if (context) {
+      vi.stubGlobal("__openNextAls", {
+        getStore: () => ({
+          ...context,
+          pendingPromiseRunner: { add: () => {} },
+        }),
+      });
+    }
+    const preludes: Prelude[] = [];
+    const res = new OpenNextNodeResponse(
+      () => {},
+      async () => {},
+      {
+        writeHeaders: (prelude) => {
+          preludes.push(prelude);
+          return new Writable({ write: (_chunk, _encoding, cb) => cb() });
+        },
+      },
+      initialHeaders,
+    );
+    return { res, preludes };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([undefined, { mergeHeadersPriority: "middleware" as const }])(
+    "replace the handler headers by default (context: %o)",
+    (context) => {
+      const { res, preludes } = setupInitial(context);
+
+      res.setHeader("cache-control", "public, max-age=60");
+      res.setHeader("x-initial", "handler");
+      res.setHeader("set-cookie", ["session=1"]);
+      res.end();
+
+      expect(preludes).toEqual([
+        {
+          statusCode: 200,
+          cookies: ["session=1", "mw=1"],
+          headers: { "cache-control": CONFIG_CACHE_CONTROL, "x-initial": "1" },
+        },
+      ]);
+    },
+  );
+
+  it.each(["private, no-store", "no-store", "no-cache", "Private, max-age=0"])(
+    "keep a handler Cache-Control that restricts storage or reuse (%s)",
+    (value) => {
+      const { res, preludes } = setupInitial();
+
+      res.setHeader("Cache-Control", value);
+      res.end();
+
+      expect(preludes[0].headers).toEqual({
+        "cache-control": value,
+        "x-initial": "1",
+      });
+    },
+  );
+
+  it("replace the Next.js default Cache-Control outside of draft mode", () => {
+    const { res, preludes } = setupInitial({ keepsNoStoreCacheControl: false });
+
+    res.setHeader("Cache-Control", NO_STORE);
+    res.end();
+
+    expect(preludes[0].headers["cache-control"]).toBe(CONFIG_CACHE_CONTROL);
+  });
+
+  it("keep the draft mode Cache-Control", () => {
+    const { res, preludes } = setupInitial({ keepsNoStoreCacheControl: true });
+
+    res.setHeader("Cache-Control", NO_STORE);
+    res.end();
+
+    expect(preludes[0].headers["cache-control"]).toBe(NO_STORE);
+  });
+
+  it("replace the handler Cache-Control with a qualified private directive", () => {
+    const { res, preludes } = setupInitial(undefined, {
+      "cache-control": "private, no-store",
+    });
+
+    res.setHeader("Cache-Control", 'private="set-cookie", s-maxage=60');
+    res.end();
+
+    expect(preludes[0].headers["cache-control"]).toBe("private, no-store");
+  });
+
+  it("keep a private Cache-Control from the middleware over a weaker private handler one", () => {
+    const { res, preludes } = setupInitial(undefined, {
+      "cache-control": "private, no-store",
+    });
+
+    res.setHeader("Cache-Control", "private, max-age=300");
+    res.end();
+
+    expect(preludes[0].headers["cache-control"]).toBe("private, no-store");
+  });
+
+  it("keep a private Cache-Control from the middleware over a public handler one", () => {
+    const { res, preludes } = setupInitial(undefined, {
+      "cache-control": "private, no-store",
+    });
+
+    res.setHeader("Cache-Control", "public, s-maxage=60");
+    res.end();
+
+    expect(preludes[0].headers["cache-control"]).toBe("private, no-store");
+  });
+
+  it("keep the handler Cache-Control when there is no initial one", () => {
+    const { res, preludes } = setupInitial(undefined, { "x-initial": "1" });
+
+    res.setHeader("Cache-Control", "public, s-maxage=60");
+    res.end();
+
+    expect(preludes[0].headers["cache-control"]).toBe("public, s-maxage=60");
+  });
+
+  it("are replaced by the handler headers with the handler priority", () => {
+    const { res, preludes } = setupInitial({ mergeHeadersPriority: "handler" });
+
+    res.setHeader("Cache-Control", "public, max-age=60");
+    res.setHeader("set-cookie", ["session=1"]);
+    res.end();
+
+    expect(preludes).toEqual([
+      {
+        statusCode: 200,
+        cookies: ["mw=1", "session=1"],
+        headers: { "cache-control": "public, max-age=60", "x-initial": "1" },
+      },
+    ]);
+  });
+
+  it.each([
+    [undefined, CONFIG_CACHE_CONTROL],
+    [{ mergeHeadersPriority: "handler" as const }, "public, max-age=60"],
+  ])(
+    "merge the mixed-case writeHead headers (context: %o)",
+    (context, expected) => {
+      const { res, preludes } = setupInitial(context);
+
+      res.writeHead(200, { "Cache-Control": "public, max-age=60" });
+      res.end();
+
+      expect(preludes[0].headers).toEqual({
+        "cache-control": expected,
+        "x-initial": "1",
+      });
+    },
+  );
+
+  it("keep a private writeHead Cache-Control with the middleware priority", () => {
+    const { res, preludes } = setupInitial();
+
+    res.writeHead(200, ["Cache-Control", "private, no-store"]);
+    res.end();
+
+    expect(preludes[0].headers["cache-control"]).toBe("private, no-store");
+  });
+});

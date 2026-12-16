@@ -570,6 +570,33 @@ describe("cacheInterceptor", () => {
     );
   });
 
+  it("preserves a stored private Cache-Control on a cached redirect", async () => {
+    incrementalCache.get.mockResolvedValueOnce({
+      value: {
+        type: "redirect",
+        body: "{}",
+        meta: { headers: { "Cache-Control": "private, no-store" } },
+      },
+    });
+    const result = await cacheInterceptor(createEvent({ url: "/albums" }));
+    expect(result.headers["cache-control"]).toBe("private, no-store");
+    expect(result.headers).not.toHaveProperty("Cache-Control");
+  });
+
+  // Guard: cached route handler headers are spread after the computed Cache-Control
+  it("keeps a stored Cache-Control on a cached route handler", async () => {
+    incrementalCache.get.mockResolvedValueOnce({
+      value: {
+        type: "route",
+        body: "{}",
+        meta: { headers: { "Cache-Control": "private, no-store" } },
+      },
+    });
+    const result = await cacheInterceptor(createEvent({ url: "/albums" }));
+    expect(result.headers["cache-control"]).toBe("private, no-store");
+    expect(result.headers).not.toHaveProperty("Cache-Control");
+  });
+
   describe("internal headers stored in the cache entry", () => {
     const internalHeaders = {
       "x-next-cache-tags": "_N_T_/layout,_N_T_/albums",
