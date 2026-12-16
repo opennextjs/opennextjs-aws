@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_DYNAMO_UNPROCESSED_RETRIES } from "@opennextjs/aws/overrides/tagCache/constants.js";
 import { RecoverableError } from "@opennextjs/aws/utils/error.js";
 import { RequestCache } from "@opennextjs/aws/utils/requestCache.js";
+
+import { error } from "@opennextjs/aws/adapters/logger.js";
 
 vi.mock("@opennextjs/aws/adapters/logger.js", () => ({
   debug: vi.fn(),
@@ -201,6 +204,106 @@ describe("dynamodb-nextMode tagCache", () => {
         RecoverableError,
       );
     });
+
+    it("resends keys returned in UnprocessedKeys and uses the retried item", async () => {
+      const lastModified = 50000;
+      mockFetch
+        .mockResolvedValueOnce(
+          makeJsonResponse({
+            Responses: { [TABLE_NAME]: [] },
+            UnprocessedKeys: {
+              [TABLE_NAME]: {
+                Keys: [
+                  {
+                    path: { S: buildKey("tag1") },
+                    tag: { S: buildKey("tag1") },
+                  },
+                ],
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          makeJsonResponse({
+            Responses: {
+              [TABLE_NAME]: [
+                {
+                  tag: { S: buildKey("tag1") },
+                  revalidatedAt: { N: "80000" },
+                },
+              ],
+            },
+          }),
+        );
+
+      const result = await tagCache.hasBeenRevalidated(["tag1"], lastModified);
+
+      expect(result).toBe(true);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      const retryBody = JSON.parse(mockFetch.mock.calls[1][1].body as string);
+      expect(retryBody.RequestItems[TABLE_NAME].Keys).toEqual([
+        { path: { S: buildKey("tag1") }, tag: { S: buildKey("tag1") } },
+      ]);
+    });
+
+    it("does not cache a tag as absent when its key was left unprocessed", async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          makeJsonResponse({
+            Responses: { [TABLE_NAME]: [] },
+            UnprocessedKeys: {
+              [TABLE_NAME]: {
+                Keys: [
+                  {
+                    path: { S: buildKey("tag1") },
+                    tag: { S: buildKey("tag1") },
+                  },
+                ],
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          makeJsonResponse({
+            Responses: {
+              [TABLE_NAME]: [
+                {
+                  tag: { S: buildKey("tag1") },
+                  revalidatedAt: { N: "80000" },
+                },
+              ],
+            },
+          }),
+        );
+
+      await tagCache.hasBeenRevalidated(["tag1"], 50000);
+      // Second call must hit the cache with the real item, not a null entry
+      const second = await tagCache.hasBeenRevalidated(["tag1"], 50000);
+
+      expect(second).toBe(true);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("throws RecoverableError when keys stay unprocessed past the retry limit", async () => {
+      const unprocessed = {
+        Responses: { [TABLE_NAME]: [] },
+        UnprocessedKeys: {
+          [TABLE_NAME]: {
+            Keys: [
+              { path: { S: buildKey("tag1") }, tag: { S: buildKey("tag1") } },
+            ],
+          },
+        },
+      };
+      mockFetch.mockResolvedValue(makeJsonResponse(unprocessed));
+
+      await expect(tagCache.hasBeenRevalidated(["tag1"], 0)).rejects.toThrow(
+        RecoverableError,
+      );
+      expect(mockFetch).toHaveBeenCalledTimes(
+        MAX_DYNAMO_UNPROCESSED_RETRIES + 1,
+      );
+    });
   });
 
   describe("isStale", () => {
@@ -398,6 +501,62 @@ describe("dynamodb-nextMode tagCache", () => {
 
       // Error is caught inside writeTags, should not propagate
       await expect(tagCache.writeTags(["tag1"])).resolves.toBeUndefined();
+    });
+
+    it("resends items returned in UnprocessedItems", async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          makeJsonResponse({
+            UnprocessedItems: {
+              [TABLE_NAME]: [
+                {
+                  PutRequest: {
+                    Item: {
+                      path: { S: buildKey("tag2") },
+                      tag: { S: buildKey("tag2") },
+                      revalidatedAt: { N: "1" },
+                    },
+                  },
+                },
+              ],
+            },
+          }),
+        )
+        .mockResolvedValueOnce(makeJsonResponse({ UnprocessedItems: {} }));
+
+      await tagCache.writeTags(["tag1", "tag2"]);
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      const retryBody = JSON.parse(mockFetch.mock.calls[1][1].body as string);
+      const retried = retryBody.RequestItems[TABLE_NAME];
+      expect(retried).toHaveLength(1);
+      expect(retried[0].PutRequest.Item.tag.S).toBe(buildKey("tag2"));
+    });
+
+    it("gives up after MAX_DYNAMO_UNPROCESSED_RETRIES and logs the failure", async () => {
+      const unprocessed = {
+        UnprocessedItems: {
+          [TABLE_NAME]: [
+            {
+              PutRequest: {
+                Item: {
+                  path: { S: buildKey("tag1") },
+                  tag: { S: buildKey("tag1") },
+                  revalidatedAt: { N: "1" },
+                },
+              },
+            },
+          ],
+        },
+      };
+      mockFetch.mockResolvedValue(makeJsonResponse(unprocessed));
+
+      await tagCache.writeTags(["tag1"]);
+
+      expect(mockFetch).toHaveBeenCalledTimes(
+        MAX_DYNAMO_UNPROCESSED_RETRIES + 1,
+      );
+      expect(error).toHaveBeenCalled();
     });
   });
 });
