@@ -395,6 +395,35 @@ describe("cacheInterceptor", () => {
     }
   });
 
+  // `/docs/v1.2/` is redirected to `/docs/v1.2`, the revalidation would get the redirect and never succeed
+  it.each([
+    ["/docs/v1.2", "/docs/v1.2"],
+    ["/v1.2/docs/", "/v1.2/docs/"],
+  ])(
+    "should revalidate %s at %s with trailingSlash",
+    async (url, revalidationUrl) => {
+      NextConfig.trailingSlash = true;
+      incrementalCache.get.mockResolvedValueOnce({
+        value: { type: "app", html: "Page", revalidate: 60 },
+        lastModified: new Date("2024-01-01T23:57:00Z").getTime(),
+      });
+
+      try {
+        await cacheInterceptor(
+          createEvent({ url, headers: { host: "example.com" } }),
+        );
+
+        expect(queue.send).toHaveBeenCalledWith(
+          expect.objectContaining({
+            MessageBody: expect.objectContaining({ url: revalidationUrl }),
+          }),
+        );
+      } finally {
+        NextConfig.trailingSlash = undefined;
+      }
+    },
+  );
+
   it("should take no action when tagCache lasModified is -1 for app type", async () => {
     const event = createEvent({
       url: "/albums",

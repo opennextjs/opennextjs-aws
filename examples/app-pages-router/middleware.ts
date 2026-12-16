@@ -79,6 +79,8 @@ export function middleware(request: NextRequest) {
     rHeaders.set("x-middleware-added", "trusted");
   }
   const responseHeaders = new Headers();
+  // For: trailing.test.ts, a data request must reach the middleware with the pathname of its route.
+  responseHeaders.set("x-test-pathname", path);
   // Keep origin-cache tests out of CloudFront so repeated requests exercise
   // cacheInterceptor. The encoded spelling selects the catch-all route.
   if (

@@ -93,6 +93,7 @@ describe("routingHandler", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    NextConfig.basePath = undefined;
   });
 
   it("routes a request with concrete params", async () => {
@@ -239,6 +240,118 @@ describe("routingHandler", () => {
     expect(result.statusCode).toBe(308);
     expect(result.headers.Location).toBe("/catch/a");
     expect(handleMiddleware).not.toHaveBeenCalled();
+  });
+
+  it("does not redirect the index data request with a basePath and without trailingSlash", async () => {
+    NextConfig.basePath = "/base";
+
+    const result = await routingHandler(
+      createEvent("/base/_next/data/build-id/index.json"),
+      {},
+    );
+
+    expect(result).not.toHaveProperty("statusCode");
+    expect(handleMiddleware.mock.calls[0][0].rawPath).toBe("/base");
+  });
+
+  describe("with trailingSlash", () => {
+    beforeEach(() => {
+      NextConfig.trailingSlash = true;
+    });
+
+    afterEach(() => {
+      NextConfig.trailingSlash = undefined;
+    });
+
+    it.each([
+      ["/admin/", "/admin/"],
+      ["/_next/data/build-id/admin.json", "/admin/"],
+      ["/_next/data/build-id/index.json", "/"],
+      ["/_next/data/build-id/admin/.json", "/admin/"],
+      ["/docs/v1.2", "/docs/v1.2"],
+      ["/_next/data/build-id/docs/v1.2.json", "/docs/v1.2"],
+      // A data request is routed like its path, whatever the route type (API route, Route Handler, App page)
+      ["/api/hello/", "/api/hello/"],
+      ["/_next/data/build-id/api/hello.json", "/api/hello/"],
+    ])(
+      "runs the middleware on the canonical page pathname for %s like Next.js",
+      async (rawPath, pagePath) => {
+        await routingHandler(createEvent(rawPath), {});
+
+        expect(handleMiddleware.mock.calls[0][0].rawPath).toBe(pagePath);
+      },
+    );
+
+    it.each([
+      ["/docs/v1.2/", "/docs/v1.2"],
+      ["/_next/data/build-id/docs/v1.2/.json", "/docs/v1.2"],
+    ])(
+      "redirects %s to the canonical pathname without running the middleware",
+      async (rawPath, location) => {
+        const result = (await routingHandler(
+          createEvent(rawPath),
+          {},
+        )) as InternalResult;
+
+        expect(result.statusCode).toBe(308);
+        expect(result.headers.Location).toBe(location);
+        expect(handleMiddleware).not.toHaveBeenCalled();
+      },
+    );
+
+    it("runs the middleware on the canonical pathname for a POST data request", async () => {
+      await routingHandler(
+        {
+          ...createEvent("/_next/data/build-id/api/hello.json"),
+          method: "POST",
+        },
+        {},
+      );
+
+      expect(handleMiddleware.mock.calls[0][0].method).toBe("POST");
+      expect(handleMiddleware.mock.calls[0][0].rawPath).toBe("/api/hello/");
+    });
+
+    it("serves the page data from the canonical page pathname", async () => {
+      const result = (await routingHandler(
+        createEvent("/_next/data/build-id/admin.json"),
+        {},
+      )) as RoutingResult;
+
+      expect(result.internalEvent.url).toBe(
+        "https://on/admin/?__nextDataReq=1",
+      );
+      expect(result.internalEvent.headers["x-nextjs-data"]).toBe("1");
+      expect(result.resolvedRoutes).toEqual([
+        { route: "/admin", type: "page" },
+      ]);
+    });
+
+    it.each([
+      "/_next/data/build-id/catch/a/%2e.json",
+      "/_next/data/build-id/catch/a/%2e%2e.json",
+    ])(
+      "returns a 404 without running the middleware when the rawPath and URL pathname differ: %s",
+      async (rawPath) => {
+        const result = (await routingHandler(
+          createEvent(rawPath),
+          {},
+        )) as InternalResult;
+
+        expect(result.statusCode).toBe(404);
+        expect(handleMiddleware).not.toHaveBeenCalled();
+      },
+    );
+
+    it("returns a 404 without running the middleware for a nested data request", async () => {
+      const result = (await routingHandler(
+        createEvent("/_next/data/build-id/_next/data/build-id/admin.json.json"),
+        {},
+      )) as InternalResult;
+
+      expect(result.statusCode).toBe(404);
+      expect(handleMiddleware).not.toHaveBeenCalled();
+    });
   });
 
   it("matches next.config headers against the normalized pathname", async () => {
