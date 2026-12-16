@@ -32,6 +32,7 @@ export function middleware(request: NextRequest) {
     headers: {
       "x-from-middleware": "true",
       "x-test-pathname": pathname,
+      "x-middleware-locale": request.nextUrl.locale,
       // We need to disable caching in cloudfront to ensure we always hit the origin for this test
       "cache-control": "private, no-store",
     },
@@ -41,6 +42,7 @@ export function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/",
+    "/ssr",
     "/rewrite-client-path/:path*",
     "/revalidate/:path*",
     "/cache-control-middleware/:path*",

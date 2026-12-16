@@ -110,33 +110,32 @@ describe("handleMiddleware with basePath and i18n", () => {
     },
   );
 
-  it("uses the detected locale", async () => {
+  // Next.js renders a path without a locale with the default locale, whatever the visitor prefers.
+  it.each([
+    ["a NEXT_LOCALE cookie", { NEXT_LOCALE: "fr" }, {}],
+    ["an Accept-Language header", {}, { "accept-language": "fr" }],
+  ])("uses the default locale with %s", async (_, cookies, headers) => {
     const { middleware, middlewareLoader } = createMiddlewareLoader();
 
     await handleMiddleware(
-      createEvent("/docs/admin", { NEXT_LOCALE: "fr" }),
+      createEvent("/docs/admin", cookies, headers),
       "",
       middlewareLoader,
     );
 
     expect(middleware).toHaveBeenCalledWith(
-      expect.objectContaining({ url: "https://example.com/docs/fr/admin" }),
+      expect.objectContaining({ url: "https://example.com/docs/en/admin" }),
     );
   });
 
   describe("with a matcher for a single locale", () => {
     it.each([
-      ["no locale preference", {}, {}, "/docs/en/reports"],
-      ["a NEXT_LOCALE cookie", { NEXT_LOCALE: "fr" }, {}, "/docs/fr/reports"],
-      [
-        "an Accept-Language header",
-        {},
-        { "accept-language": "fr" },
-        "/docs/fr/reports",
-      ],
+      ["no locale preference", {}, {}],
+      ["a NEXT_LOCALE cookie", { NEXT_LOCALE: "fr" }, {}],
+      ["an Accept-Language header", {}, { "accept-language": "fr" }],
     ])(
       "runs the middleware matching the default locale with %s",
-      async (_, cookies, headers, middlewarePath) => {
+      async (_, cookies, headers) => {
         const { middleware, middlewareLoader } = createMiddlewareLoader();
 
         const result = await handleMiddleware(
@@ -147,36 +146,24 @@ describe("handleMiddleware with basePath and i18n", () => {
 
         expect(middleware).toHaveBeenCalledWith(
           expect.objectContaining({
-            url: `https://example.com${middlewarePath}`,
+            url: "https://example.com/docs/en/reports",
           }),
         );
         expect(result).toEqual(expect.objectContaining({ statusCode: 401 }));
       },
     );
 
-    it("runs the middleware matching the locale preferred by the visitor", async () => {
-      const { middleware, middlewareLoader } = createMiddlewareLoader();
-
-      await handleMiddleware(
-        createEvent("/docs/offres", { NEXT_LOCALE: "fr" }),
-        "",
-        middlewareLoader,
-      );
-
-      expect(middleware).toHaveBeenCalledWith(
-        expect.objectContaining({ url: "https://example.com/docs/fr/offres" }),
-      );
-    });
-
     it.each([
-      ["/docs/fr/reports", { NEXT_LOCALE: "en" }],
-      ["/docs/en/offres", { NEXT_LOCALE: "fr" }],
-      ["/docs/offres", {}],
+      ["/docs/fr/reports", { NEXT_LOCALE: "en" }, {}],
+      ["/docs/en/offres", { NEXT_LOCALE: "fr" }, {}],
+      ["/docs/offres", {}, {}],
+      ["/docs/offres", { NEXT_LOCALE: "fr" }, {}],
+      ["/docs/offres", {}, { "accept-language": "fr" }],
     ])(
-      "does not run the middleware for %s with the cookies %o",
-      async (rawPath, cookies) => {
+      "does not run the middleware for %s with the cookies %o and the headers %o",
+      async (rawPath, cookies, headers) => {
         const { middlewareLoader } = createMiddlewareLoader();
-        const event = createEvent(rawPath, cookies);
+        const event = createEvent(rawPath, cookies, headers);
 
         const result = await handleMiddleware(event, "", middlewareLoader);
 
