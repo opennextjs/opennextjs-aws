@@ -14,7 +14,7 @@ import type {
   ResolvedRoute,
 } from "types/open-next";
 import type { CacheValue } from "types/overrides";
-import { decodePathParams } from "utils/normalize-path";
+import { decodePathParams, isFilePath } from "utils/normalize-path";
 import { emptyReadableStream, toReadableStream } from "utils/stream";
 
 import { isBinaryContentType } from "utils/binary";
@@ -171,7 +171,9 @@ function getCachedResponseHeaders(
 /**
  * Computes the cache headers of a response served from a cache entry.
  *
- * A revalidation is queued when the entry is stale, either from time or from a tag.
+ * A revalidation is queued when the entry is stale, either from time or from a tag. It is sent to the canonical
+ * path of the page, which has a trailing `/` with `trailingSlash` unless its last segment looks like a file
+ * (`isFilePath`): another path would be redirected and the page would never be revalidated.
  *
  * @param timing The time-based freshness of the entry
  * @param body The response body, used to compute the ETag
@@ -217,7 +219,9 @@ async function computeCacheControl(
     });
     if (isStale) {
       let url =
-        NextConfig.trailingSlash && revalidationPath !== "/"
+        NextConfig.trailingSlash &&
+        revalidationPath !== "/" &&
+        !isFilePath(revalidationPath)
           ? `${revalidationPath}/`
           : revalidationPath;
       if (NextConfig.basePath) {

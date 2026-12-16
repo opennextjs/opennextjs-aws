@@ -1,4 +1,7 @@
-import { decodePathParams } from "@opennextjs/aws/utils/normalize-path.js";
+import {
+  decodePathParams,
+  isFilePath,
+} from "@opennextjs/aws/utils/normalize-path.js";
 
 describe("decodePathParams", () => {
   it.each([
@@ -23,5 +26,33 @@ describe("decodePathParams", () => {
 
   it("should throw on a malformed escape sequence", () => {
     expect(() => decodePathParams("/learn/%E0%A4%A")).toThrow(URIError);
+  });
+});
+
+// https://github.com/vercel/next.js/blob/324b297/packages/next/src/lib/load-custom-routes.ts#L791-L849
+describe("isFilePath", () => {
+  it.each([
+    "/docs/v1.2",
+    "/files/report.pdf",
+    "/a~.txt",
+    "/a@.txt",
+    "/a..b",
+    "/nl/api/data.json",
+    "/.well-known/apple.json",
+    "docs.json",
+  ])("%s looks like a file", (path) => {
+    expect(isFilePath(path)).toBe(true);
+  });
+
+  it.each([
+    "/",
+    "/docs",
+    "/a.b/c",
+    "/.env",
+    "/a.b-c",
+    "/a.",
+    "/.well-known/apple-app-site-association",
+  ])("%s does not look like a file", (path) => {
+    expect(isFilePath(path)).toBe(false);
   });
 });

@@ -13,6 +13,26 @@ export function normalizeRepeatedSlashes(url: URL) {
 }
 
 /**
+ * Returns whether the last segment of a path looks like a file name (e.g. `/docs/v1.2`).
+ *
+ * The definition is the one of the `:file` internal redirect of Next.js: a `.` followed by word characters ends
+ * the last segment, after at least one character.
+ * See: https://github.com/vercel/next.js/blob/324b297/packages/next/src/lib/load-custom-routes.ts#L791-L849
+ *
+ * With `trailingSlash`, the canonical form of such a path has no trailing `/`: it is not redirected to add one,
+ * `/docs/v1.2/` is redirected to remove it, and nothing that targets the path (the page path of a data request, a
+ * revalidation, a forwarded Server Action) adds one. Every other path gets a trailing `/`, including the ones that
+ * Next.js leaves as they are (`/.well-known/*`, or a last segment like `.env`), so that every path has a single
+ * canonical form.
+ *
+ * @param path The path
+ * @returns Whether the last segment of the path looks like a file name
+ */
+export function isFilePath(path: string): boolean {
+  return /(?:^|\/)[^/]+\.\w+$/.test(path);
+}
+
+/**
  * Percent-encodes the path delimiters of a decoded path segment.
  *
  * See: https://github.com/vercel/next.js/blob/3403955/packages/next/src/shared/lib/router/utils/escape-path-delimiters.ts#L2-L10
