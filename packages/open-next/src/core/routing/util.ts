@@ -315,7 +315,31 @@ export function convertBodyToReadableStream(
 }
 
 /**
+ * Returns the path of a request as listed in `HtmlPages`.
+ *
+ * `HtmlPages` are the pages manifest keys of the HTML pages: localized when i18n is configured,
+ * without the basePath and without a trailing slash (except for `/`).
+ *
+ * @param internalEvent The request
+ * @returns The localized path without basePath nor trailing slash,
+ *   `undefined` when the path is outside of the basePath
+ */
+function getHtmlPagePath(internalEvent: InternalEvent): string | undefined {
+  const localizedPath = localizePath(internalEvent);
+  const path = removeBasePath(localizedPath);
+  if (NextConfig.basePath && path === localizedPath) {
+    return undefined;
+  }
+  // The canonical path has a trailing slash with `trailingSlash`,
+  // and both forms are served with `skipTrailingSlashRedirect`
+  return path !== "/" && path.endsWith("/") ? path.slice(0, -1) : path;
+}
+
+/**
  * Sets the static HTML cache policy without weakening a response's cache restrictions.
+ *
+ * HTML pages are cached by the CDN while error pages (`/404` and `/500`) must not be cached.
+ * The root is not cached with i18n locale detection, its response depends on the visitor preferred locale.
  *
  * @param internalEvent The routed request
  * @param headers The outgoing headers to update in place
@@ -326,7 +350,7 @@ export function fixCacheHeaderForHtmlPages(
   internalEvent: InternalEvent,
   headers: OutgoingHttpHeaders,
 ) {
-  // We don't want to cache error pages
+  // We don't want to cache error pages, requests rewritten to them have no basePath
   if (internalEvent.rawPath === "/404" || internalEvent.rawPath === "/500") {
     fixCacheControlForError(
       headers,
@@ -334,12 +358,32 @@ export function fixCacheHeaderForHtmlPages(
     );
     return;
   }
-  const localizedPath = localizePath(internalEvent);
+  const path = getHtmlPagePath(internalEvent);
+  if (path === undefined) {
+    return;
+  }
+  // Error pages requested directly, e.g. `<basePath>/404` or `/en/404`
+  const i18n = NextConfig.i18n;
+  // With i18n, the path always starts with a locale
+  const unlocalizedPath = i18n ? path.replace(/^\/[^/]+/, "") || "/" : path;
+  if (unlocalizedPath === "/404" || unlocalizedPath === "/500") {
+    fixCacheControlForError(headers, unlocalizedPath === "/404" ? 404 : 500);
+    return;
+  }
+  // The root is either redirected to the preferred locale or served with the default locale,
+  // depending on the domain, the `NEXT_LOCALE` cookie and the `Accept-Language` header
+  if (
+    i18n &&
+    i18n.localeDetection !== false &&
+    removeBasePath(internalEvent.rawPath) === "/"
+  ) {
+    return;
+  }
   // WORKAROUND: `NextServer` does not set cache headers for HTML pages
   // https://opennext.js.org/aws/v2/advanced/workaround#workaround-nextserver-does-not-set-cache-headers-for-html-pages
   // Requests containing an `x-middleware-prefetch` header must not be cached
   if (
-    HtmlPages.includes(localizedPath) &&
+    HtmlPages.includes(path) &&
     !internalEvent.headers["x-middleware-prefetch"]
   ) {
     headers[CACHE_CONTROL_HEADER] = resolveCacheControl(
@@ -527,22 +571,29 @@ export function fixISRHeaders(headers: OutgoingHttpHeaders) {
 }
 
 /**
+ * Creates the response passed to Next.js, or used to stream a result of the routing.
  *
- * @param internalEvent
- * @param headers
- * @param responseStream
- * @returns
+ * @param routingResult The routing result, its event is used to fix the headers
+ * @param headers The initial response headers
+ * @param responseStream The stream creator, when streaming
+ * @param isRoutingResponse Whether the response is a result of the routing (e.g. a redirect, a middleware response
+ *   or a cached ISR page) rather than a response from Next.js. The HTML pages cache policy only applies to Next.js
+ *   responses, HTML pages are always served by Next.js.
+ * @returns The response
  * @__PURE__
  */
 export function createServerResponse(
   routingResult: RoutingResult,
   headers: Record<string, string | string[] | undefined>,
   responseStream?: StreamCreator,
+  isRoutingResponse = false,
 ) {
   const internalEvent = routingResult.internalEvent;
   return new OpenNextNodeResponse(
     (_headers) => {
-      fixCacheHeaderForHtmlPages(internalEvent, _headers);
+      if (!isRoutingResponse) {
+        fixCacheHeaderForHtmlPages(internalEvent, _headers);
+      }
       fixSWRCacheHeader(_headers);
       addOpenNextHeader(_headers);
       addRevalidatedHeader(_headers);

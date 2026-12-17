@@ -160,6 +160,7 @@ export async function openNextHandler(
             },
             routingResult.headers,
             options.streamCreator,
+            true,
           );
           response.statusCode = routingResult.statusCode;
           response.flushHeaders();
