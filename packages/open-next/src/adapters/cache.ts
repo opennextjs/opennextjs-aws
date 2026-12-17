@@ -145,6 +145,7 @@ export default class Cache {
           tags?: string[];
           softTags?: string[];
           kind?: "FETCH";
+          isFallback?: boolean;
         },
   ) {
     if (globalThis.openNextConfig.dangerous?.disableIncrementalCache) {
@@ -153,9 +154,19 @@ export default class Cache {
 
     const softTags = typeof options === "object" ? options.softTags : [];
     const tags = typeof options === "object" ? options.tags : [];
-    return isFetchCache(options)
-      ? this.getFetchCache(key, softTags, tags)
-      : this.getIncrementalCache(key);
+    if (isFetchCache(options)) {
+      return this.getFetchCache(key, softTags, tags);
+    }
+    const store = globalThis.__openNextAls.getStore();
+    if (store?.isFallbackShellRevalidation) {
+      // A miss for every page lookup makes Next.js prerender the fallback shell of the route
+      debug("Fallback shell revalidation, cache miss for", key);
+      return null;
+    }
+    if (store && typeof options === "object" && options.isFallback) {
+      store.fallbackShellKey = key;
+    }
+    return this.getIncrementalCache(key);
   }
 
   async getFetchCache(key: string, softTags?: string[], tags?: string[]) {
@@ -439,7 +450,11 @@ export default class Cache {
       return;
     }
     const store = globalThis.__openNextAls.getStore();
-    const writePromise = this.writeCache(key, data, ctx);
+    if (store?.isFallbackShellRevalidation && data?.kind !== "FETCH") {
+      await this.writeFallbackShell(store, key, data, ctx);
+      return;
+    }
+    const writePromise = this.writeCache(key, data, ctx).then(() => {});
 
     // Next.js ignores some cache handler results and does not reliably retain
     // FETCH writes created during a Server Action Flight render. Register every
@@ -452,11 +467,41 @@ export default class Cache {
     }
   }
 
-  private async writeCache(
+  /**
+   * Writes the fallback shell during a fallback shell revalidation.
+   *
+   * Only the shell is written: the requested path is a placeholder for the queue, its entry (i.e.
+   * the upgrade scheduled by `partialPrefetching`) is skipped. The write is awaited so that the
+   * response reports whether the shell was stored, see `addRevalidatedHeader`.
+   *
+   * @param store The request store
+   * @param key The cache key
+   * @param data The value to write
+   * @param ctx The context passed by Next.js
+   */
+  private async writeFallbackShell(
+    store: NonNullable<ReturnType<typeof globalThis.__openNextAls.getStore>>,
     key: string,
     data?: IncrementalCacheValue,
     ctx?: IncrementalCacheContext,
   ): Promise<void> {
+    if (typeof ctx !== "object" || !("isFallback" in ctx) || !ctx.isFallback) {
+      debug("Fallback shell revalidation, skipped the write of", key);
+      return;
+    }
+    store.isFallbackShellStored = await this.writeCache(key, data, ctx);
+  }
+
+  /**
+   * Writes an entry to the incremental cache.
+   *
+   * @returns Whether the entry was written. Errors are logged and not thrown.
+   */
+  private async writeCache(
+    key: string,
+    data?: IncrementalCacheValue,
+    ctx?: IncrementalCacheContext,
+  ): Promise<boolean> {
     try {
       const cacheControl = this.extractCacheControlForSet(ctx);
       if (data === null || data === undefined) {
@@ -580,8 +625,10 @@ export default class Cache {
 
       await this.updateTagsOnSet(key, data, ctx);
       debug("Finished setting cache");
+      return true;
     } catch (e) {
       error("Failed to set cache", e);
+      return false;
     }
   }
 

@@ -83,13 +83,13 @@ describe.each(getInstalledNextPackages())(
         fallback: true,
         regenerate: false,
       },
-      // Served stale, then regenerated in the background by Next.js
+      // Served stale, then regenerated through the revalidation queue
       {
         name: "stale fallback",
         stale: true,
         fallback: true,
-        regenerate: true,
-        background: true,
+        regenerate: false,
+        fallbackRecorded: true,
       },
       {
         name: "stale fallback prefetch",
@@ -110,7 +110,7 @@ describe.each(getInstalledNextPackages())(
           require("./dist/server/response-cache/index.js").default;
         const source = `class Cache { ${ResponseCache.prototype.handleGet.toString()} }`;
         expect(applyRule(rule, parseCode(source)).matches).toHaveLength(1);
-        const store: { isStale?: boolean } = {};
+        const store: { isStale?: boolean; isStaleFallbackShell?: boolean } = {};
         const Patched = runInNewContext(`(${patchCode(source, rule)})`, {
           __openNextAls: { getStore: () => store },
         });
@@ -145,8 +145,37 @@ describe.each(getInstalledNextPackages())(
         );
         // The verdict is only recorded for an entry of the requested path that is served
         expect(store.isStale).toBe(testCase.recorded);
+        // A stale fallback shell is recorded for the queue
+        expect(store.isStaleFallbackShell).toBe(testCase.fallbackRecorded);
       },
     );
+
+    it("regenerates a stale fallback shell in the background outside of a request context", async () => {
+      const require = createRequire(path.join(next.dir, "package.json"));
+      const ResponseCache =
+        require("./dist/server/response-cache/index.js").default;
+      const source = `class Cache { ${ResponseCache.prototype.handleGet.toString()} }`;
+      const Patched = runInNewContext(`(${patchCode(source, rule)})`, {
+        __openNextAls: { getStore: () => undefined },
+      });
+      const cache = new Patched();
+      cache.getCacheContext = () => ({});
+      const regenerated = { value: "new" };
+      cache.revalidate = cache.handleRevalidate = vi.fn(
+        async () => regenerated,
+      );
+      const entry = { isStale: true, value: "old" };
+      const resolve = vi.fn();
+      const result = await cache.handleGet(
+        "key",
+        vi.fn(),
+        { incrementalCache: { get: async () => entry }, isFallback: true },
+        resolve,
+      );
+      expect(result).toBe(regenerated);
+      expect(cache.revalidate).toHaveBeenCalledTimes(1);
+      expect(resolve).toHaveBeenCalledTimes(1);
+    });
 
     it("does not throw outside of a request context", async () => {
       const require = createRequire(path.join(next.dir, "package.json"));

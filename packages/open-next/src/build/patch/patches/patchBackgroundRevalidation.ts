@@ -14,10 +14,11 @@ import type { CodePatcher } from "../codePatcher.js";
 // (`isStale === -1`): Next.js renders the page and nothing is recorded. Before 16.3, an expired
 // entry is served stale and recorded as stale.
 //
-// A fallback shell (`isFallback`) is not the entry of the requested path, so the queue can not
-// revalidate it. It keeps the original check (reordered so that the rule does not match the
-// patched code): Next.js regenerates a stale shell in the background, kept alive by the
-// `waitUntil` of the request.
+// A fallback shell (`isFallback`) is not the entry of the requested path. A stale shell is also
+// served as is and recorded in the request store: `revalidateIfRequired` queues the requested path
+// marked as a fallback shell revalidation, and that request regenerates the shell (see
+// `FALLBACK_SHELL_REVALIDATION_PARAM`). Outside of an OpenNext request (no store), the original
+// check is kept: Next.js regenerates a stale shell in the background.
 export const rule = `
 rule:
   kind: binary_expression
@@ -42,8 +43,13 @@ rule:
             - pattern: "!isOnDemandRevalidate"
 fix: |-
   (() => {
-    if ($CONTEXT.isFallback) return $CONTEXT.isPrefetch || !$ENTRY.isStale;
     const store = globalThis.__openNextAls?.getStore();
+    if ($CONTEXT.isFallback) {
+      if ($CONTEXT.isPrefetch || !$ENTRY.isStale) return true;
+      if (!store) return false;
+      store.isStaleFallbackShell = true;
+      return true;
+    }
     if (store) store.isStale = !!$ENTRY.isStale;
     return true;
   })()`;

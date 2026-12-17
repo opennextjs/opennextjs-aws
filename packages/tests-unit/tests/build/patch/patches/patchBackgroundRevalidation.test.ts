@@ -53,8 +53,13 @@ describe("patchBackgroundRevalidation", () => {
                           });
                           resolved = true;
                           if ((() => {
-        if (context.isFallback) return context.isPrefetch || !cachedResponse.isStale;
         const store = globalThis.__openNextAls?.getStore();
+        if (context.isFallback) {
+          if (context.isPrefetch || !cachedResponse.isStale) return true;
+          if (!store) return false;
+          store.isStaleFallbackShell = true;
+          return true;
+        }
         if (store) store.isStale = !!cachedResponse.isStale;
         return true;
       })()) {
@@ -72,8 +77,13 @@ describe("patchBackgroundRevalidation", () => {
                           resolve(previousIncrementalCacheEntry);
                           resolved = true;
                           if ((() => {
-        if (context.isFallback) return context.isPrefetch || !previousIncrementalCacheEntry.isStale;
         const store = globalThis.__openNextAls?.getStore();
+        if (context.isFallback) {
+          if (context.isPrefetch || !previousIncrementalCacheEntry.isStale) return true;
+          if (!store) return false;
+          store.isStaleFallbackShell = true;
+          return true;
+        }
         if (store) store.isStale = !!previousIncrementalCacheEntry.isStale;
         return true;
       })()) {
@@ -96,8 +106,13 @@ describe("patchBackgroundRevalidation", () => {
     expect(patchCode(codeToPatchMinified, rule)).toMatchInlineSnapshot(
       `
       "if((a=await r.incrementalCache.get(e,{isFallback:r.isFallback}))&&!r.isOnDemandRevalidate&&-1!==a.isStale&&(n(a),i=!0,(() => {
-        if (r.isFallback) return r.isPrefetch || !a.isStale;
         const store = globalThis.__openNextAls?.getStore();
+        if (r.isFallback) {
+          if (r.isPrefetch || !a.isStale) return true;
+          if (!store) return false;
+          store.isStaleFallbackShell = true;
+          return true;
+        }
         if (store) store.isStale = !!a.isStale;
         return true;
       })()))return a;let s=await this.revalidate(e,r.incrementalCache,t,a,i);"

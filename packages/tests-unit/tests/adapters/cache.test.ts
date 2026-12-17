@@ -2511,4 +2511,123 @@ describe("CacheHandler", () => {
       });
     });
   });
+  describe("fallback shell revalidation", () => {
+    const shell = {
+      kind: "APP_PAGE" as const,
+      html: "<html></html>",
+      rscData: Buffer.from("rsc"),
+      status: 200,
+      headers: {},
+      postponed: "postponed",
+    };
+
+    function mockStore(fields: Record<string, unknown> = {}) {
+      const store: Record<string, any> = {
+        pendingPromiseRunner: {
+          withResolvers: vi.fn().mockReturnValue({ resolve: vi.fn() }),
+          add: vi.fn(),
+        },
+        writtenTags: new Set(),
+        requestCache: new RequestCache(),
+        ...fields,
+      };
+      (globalThis.__openNextAls.getStore as Mock).mockReturnValue(store);
+      return store;
+    }
+
+    it("Should record the key of the fallback shell read by the request", async () => {
+      const store = mockStore();
+      incrementalCache.get.mockResolvedValueOnce(null);
+
+      await cache.get("/x/a", { kind: "APP_PAGE", isFallback: false } as any);
+      expect(store.fallbackShellKey).toBeUndefined();
+
+      await cache.get("/x/[id]", { kind: "APP_PAGE", isFallback: true } as any);
+      expect(store.fallbackShellKey).toBe("/x/[id]");
+    });
+
+    it("Should report a miss for every page lookup", async () => {
+      mockStore({ isFallbackShellRevalidation: true });
+
+      expect(
+        await cache.get("/x/a", { kind: "APP_PAGE", isFallback: false } as any),
+      ).toBeNull();
+      expect(
+        await cache.get("/x/[id]", {
+          kind: "APP_PAGE",
+          isFallback: true,
+        } as any),
+      ).toBeNull();
+      expect(incrementalCache.get).not.toHaveBeenCalled();
+    });
+
+    it("Should still read the fetch cache", async () => {
+      mockStore({ isFallbackShellRevalidation: true });
+      incrementalCache.get.mockResolvedValueOnce({
+        value: { kind: "FETCH", data: {} },
+        lastModified: Date.now(),
+      });
+
+      await cache.get("fetch-key", { kind: "FETCH" });
+
+      expect(incrementalCache.get).toHaveBeenCalledWith("fetch-key", "fetch");
+    });
+
+    it("Should await the write of the shell and record that it is stored", async () => {
+      const store = mockStore({ isFallbackShellRevalidation: true });
+
+      await cache.set("/x/[id]", shell, {
+        isFallback: true,
+        cacheControl: { revalidate: 60, expire: 3600 },
+      } as any);
+
+      expect(incrementalCache.set).toHaveBeenCalledWith(
+        "/x/[id]",
+        expect.objectContaining({ type: "app", html: "<html></html>" }),
+        "cache",
+      );
+      expect(store.isFallbackShellStored).toBe(true);
+    });
+
+    it("Should record that the shell is not stored when the write fails", async () => {
+      const store = mockStore({ isFallbackShellRevalidation: true });
+      incrementalCache.set.mockRejectedValueOnce(new Error("Error"));
+
+      await cache.set("/x/[id]", shell, { isFallback: true } as any);
+
+      expect(store.isFallbackShellStored).toBe(false);
+    });
+
+    // i.e. the upgrade of the requested path scheduled with `partialPrefetching`
+    it("Should skip the write of the requested path", async () => {
+      const store = mockStore({ isFallbackShellRevalidation: true });
+
+      await cache.set("/x/a", shell, { isFallback: false } as any);
+
+      expect(incrementalCache.set).not.toHaveBeenCalled();
+      expect(store.isFallbackShellStored).toBeUndefined();
+    });
+
+    it("Should still write the fetch cache", async () => {
+      mockStore({ isFallbackShellRevalidation: true });
+
+      await cache.set("fetch-key", {
+        kind: "FETCH",
+        data: {
+          headers: {},
+          body: "{}",
+          url: "https://example.com",
+          status: 200,
+          tags: [],
+        },
+        revalidate: 60,
+      });
+
+      expect(incrementalCache.set).toHaveBeenCalledWith(
+        "fetch-key",
+        expect.anything(),
+        "fetch",
+      );
+    });
+  });
 });

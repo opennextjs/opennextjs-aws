@@ -1,7 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
 
 // A path outside `generateStaticParams` is served from the fallback shell of the route. Once the
-// shell is stale, it is served stale and regenerated in the background, as with `next start`.
+// shell is stale, it is served stale and regenerated through the revalidation queue.
 
 // Each read uses a new path: Next.js can upgrade a visited path into its own cache entry.
 async function readShellValue(page: Page) {

@@ -27,9 +27,11 @@ import { debug, error } from "../../adapters/logger.js";
 import { isBinaryContentType } from "../../utils/binary.js";
 import {
   CACHE_CONTROL_HEADER,
+  FALLBACK_SHELL_REVALIDATION_PARAM,
   ISR_HEADER,
   NEXTJS_CACHE_HEADER,
   NO_STORE_CACHE_CONTROL,
+  OPEN_NEXT_FALLBACK_REVALIDATED_HEADER,
   OPEN_NEXT_REVALIDATED_HEADER,
   PRERENDER_REVALIDATE_HEADER,
   fixCacheControlForError,
@@ -391,12 +393,25 @@ export function addOpenNextHeader(headers: OutgoingHttpHeaders) {
  * come from the same build), so Next.js handled the request as an on-demand revalidation.
  * It does not tell that the regenerated page was stored: cache write errors are only logged.
  *
+ * A fallback shell revalidation is only reported as a success once the shell is stored: it then
+ * also gets `x-nextjs-cache: REVALIDATED` and `x-opennext-fallback-revalidated: 1`. Otherwise none
+ * of these headers is set, so that the revalidation function retries it.
+ *
  * @param headers The response headers, mutated in place
  */
 export function addRevalidatedHeader(headers: OutgoingHttpHeaders) {
-  if (globalThis.__openNextAls?.getStore()?.isISRRevalidation) {
-    headers[OPEN_NEXT_REVALIDATED_HEADER] = "1";
+  const store = globalThis.__openNextAls?.getStore();
+  if (!store?.isISRRevalidation) {
+    return;
   }
+  if (store.isFallbackShellRevalidation) {
+    if (!store.isFallbackShellStored) {
+      return;
+    }
+    headers[NEXTJS_CACHE_HEADER] = "REVALIDATED";
+    headers[OPEN_NEXT_FALLBACK_REVALIDATED_HEADER] = "1";
+  }
+  headers[OPEN_NEXT_REVALIDATED_HEADER] = "1";
 }
 
 /**
@@ -405,6 +420,11 @@ export function addRevalidatedHeader(headers: OutgoingHttpHeaders) {
  * `patchBackgroundRevalidation` records in the request store whether Next.js served a stale
  * entry. It is needed for a resumed PPR page: Next.js does not set `x-nextjs-cache` on a response
  * with a postponed part. `x-nextjs-cache: STALE` is still checked in case the patch did not apply.
+ *
+ * A stale fallback shell (recorded by the same patch) is revalidated through the requested path,
+ * marked with `FALLBACK_SHELL_REVALIDATION_PARAM`, so that the request regenerates the shell
+ * instead of the path. Its deduplication id is based on the shell, so all the paths served from
+ * the same stale shell share one message.
  *
  * Nothing is queued while handling a revalidation request, so revalidations can not loop.
  * Errors from the queue are logged and not thrown.
@@ -426,7 +446,12 @@ export async function revalidateIfRequired(
   if (store?.isISRRevalidation) {
     return;
   }
-  if (store?.isStale === true || headers[NEXTJS_CACHE_HEADER] === "STALE") {
+  const isStaleFallbackShell = store?.isStaleFallbackShell === true;
+  if (
+    isStaleFallbackShell ||
+    store?.isStale === true ||
+    headers[NEXTJS_CACHE_HEADER] === "STALE"
+  ) {
     // If the URL is rewritten, revalidation needs to be done on the rewritten URL.
     // - Link to Next.js doc: https://nextjs.org/docs/pages/building-your-application/data-fetching/incremental-static-regeneration#on-demand-revalidation
     // - Link to NextInternalRequestMeta: https://github.com/vercel/next.js/blob/57ab2818b93627e91c937a130fb56a36c41629c3/packages/next/src/server/request-meta.ts#L11
@@ -458,21 +483,44 @@ export async function revalidateIfRequired(
       // For those cases we also include the etag in the deduplication id.
       const eTag = `${headers.etag ?? headers.ETag ?? ""}`;
 
+      // The paths served from the same shell share one message. The etag depends on the path, so
+      // it is left out.
+      const shellKey = isStaleFallbackShell
+        ? (store?.fallbackShellKey ?? rawPath)
+        : undefined;
+
       await globalThis.queue.send({
         MessageBody: {
           host,
-          url: revalidateUrl,
+          url: shellKey
+            ? addFallbackShellRevalidationParam(revalidateUrl)
+            : revalidateUrl,
           eTag,
           // The time of the entry, so that the queue can skip it when it was revalidated since
           lastModified,
         },
-        MessageDeduplicationId: hash(`${rawPath}-${lastModified}-${eTag}`),
-        MessageGroupId: generateMessageGroupId(rawPath),
+        MessageDeduplicationId: hash(
+          shellKey
+            ? `${shellKey}-${lastModified}`
+            : `${rawPath}-${lastModified}-${eTag}`,
+        ),
+        MessageGroupId: generateMessageGroupId(shellKey ?? rawPath),
       });
     } catch (e) {
       error(`Failed to revalidate stale page ${rawPath}`, e);
     }
   }
+}
+
+/**
+ * Marks a URL as a fallback shell revalidation.
+ *
+ * @param url The URL to revalidate, a path with an optional query
+ * @returns The URL with `FALLBACK_SHELL_REVALIDATION_PARAM` set
+ */
+function addFallbackShellRevalidationParam(url: string) {
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}${FALLBACK_SHELL_REVALIDATION_PARAM}=1`;
 }
 
 /**

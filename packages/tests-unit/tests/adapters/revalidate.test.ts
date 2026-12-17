@@ -98,6 +98,66 @@ describe("revalidate adapter", () => {
       },
     );
 
+    describe("fallback shell revalidation", () => {
+      const url = "/x/a?_opennext_fallback=1";
+
+      it.each([200, 307, 404])(
+        "accepts a %i response with x-opennext-fallback-revalidated: 1",
+        (statusCode) => {
+          expect(
+            isRevalidationSuccess(
+              statusCode,
+              {
+                "x-nextjs-cache": "REVALIDATED",
+                "x-opennext-fallback-revalidated": "1",
+                "x-opennext-revalidated": "1",
+              },
+              url,
+            ),
+          ).toBe(true);
+        },
+      );
+
+      it.each([
+        // An older server revalidates the requested path instead of the shell
+        {
+          name: "a revalidated path",
+          headers: { "x-nextjs-cache": "REVALIDATED" },
+        },
+        {
+          name: "a revalidated postponed path",
+          headers: {
+            "x-nextjs-postponed": "1",
+            "x-opennext-revalidated": "1",
+          },
+        },
+        // The shell was not stored
+        { name: "no header", headers: { "x-nextjs-postponed": "1" } },
+      ])("rejects $name", ({ headers }) => {
+        expect(isRevalidationSuccess(200, headers, url)).toBe(false);
+      });
+
+      it("rejects a 500 response", () => {
+        expect(
+          isRevalidationSuccess(
+            500,
+            { "x-opennext-fallback-revalidated": "1" },
+            url,
+          ),
+        ).toBe(false);
+      });
+
+      it("does not apply to other params", () => {
+        expect(
+          isRevalidationSuccess(
+            200,
+            { "x-nextjs-cache": "REVALIDATED" },
+            "/x/a?_opennext_fallback=0&q=1",
+          ),
+        ).toBe(true);
+      });
+    });
+
     // e.g. a wrong preview mode id (blue/green deploy, message replayed against a new build):
     // Next.js serves the cached page, with the same headers as a regeneration.
     it.each([200, 307, 404])(
@@ -202,6 +262,30 @@ describe("revalidate adapter", () => {
       ];
       const result = await handler({ type: "revalidate", records });
 
+      expect(result).toEqual({ type: "revalidate", records });
+    });
+
+    it("retries a fallback shell revalidation handled as a path revalidation", async () => {
+      // An older server ignores the param and revalidates the requested path
+      mockHttpsResponse(200, {
+        "x-nextjs-postponed": "1",
+        "x-opennext-revalidated": "1",
+      });
+      const records = [
+        {
+          host: "example.com",
+          url: "/x/a?_opennext_fallback=1",
+          id: "1",
+        },
+      ];
+
+      const result = await handler({ type: "revalidate", records });
+
+      expect(requestMock).toHaveBeenCalledWith(
+        "https://example.com/x/a?_opennext_fallback=1",
+        expect.anything(),
+        expect.any(Function),
+      );
       expect(result).toEqual({ type: "revalidate", records });
     });
   });

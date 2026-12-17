@@ -13,7 +13,11 @@ import { compareSemver } from "utils/semver";
 
 import { NextConfig } from "config/index";
 import type { OpenNextHandlerOptions } from "types/overrides";
-import { hasPreviewModeCookie } from "utils/cacheHeaders";
+import {
+  FALLBACK_SHELL_REVALIDATION_PARAM,
+  PRERENDER_REVALIDATE_HEADER,
+  hasPreviewModeCookie,
+} from "utils/cacheHeaders";
 import { debug, error } from "../adapters/logger";
 import { patchAsyncStorage } from "./patchAsyncStorage";
 import { getRouteMatchMetadata } from "./routeMatchMetadata";
@@ -43,9 +47,12 @@ patchAsyncStorage();
 //#endOverride
 
 export async function openNextHandler(
-  internalEvent: InternalEvent,
+  _internalEvent: InternalEvent,
   options?: OpenNextHandlerOptions,
 ): Promise<InternalResult> {
+  const isISRRevalidation = isISRRevalidationRequest(_internalEvent.headers);
+  const { internalEvent, isFallbackShellRevalidation } =
+    takeFallbackShellRevalidationParam(_internalEvent, isISRRevalidation);
   const initialHeaders = internalEvent.headers;
   // We only use the requestId header if we are using an external middleware
   // This is to ensure that no one can spoof the requestId
@@ -56,11 +63,15 @@ export async function openNextHandler(
   // We run everything in the async local storage context so that it is available in the middleware as well as in NextServer
   return runWithOpenNextRequestContext(
     {
-      isISRRevalidation: isISRRevalidationRequest(initialHeaders),
+      isISRRevalidation,
       waitUntil: options?.waitUntil,
       requestId,
     },
     async () => {
+      const store = globalThis.__openNextAls.getStore();
+      if (store && isFallbackShellRevalidation) {
+        store.isFallbackShellRevalidation = true;
+      }
       await globalThis.__next_route_preloader("waitUntil");
       if (initialHeaders["x-forwarded-host"]) {
         initialHeaders.host = initialHeaders["x-forwarded-host"];
@@ -106,6 +117,14 @@ export async function openNextHandler(
         const split = splitRoutingHeaders(routingResult.internalEvent.headers);
         requestHeaders = split.requestHeaders;
         overwrittenResponseHeaders = split.responseHeaders;
+        if (isFallbackShellRevalidation) {
+          // Without the preview mode id, Next.js does not handle the request as an on-demand
+          // revalidation of the requested path: it serves the path from the fallback shell, which
+          // it prerenders as the cache adapter reports a miss.
+          const { [PRERENDER_REVALIDATE_HEADER]: _, ...headers } =
+            requestHeaders;
+          requestHeaders = headers;
+        }
         routingResult = {
           ...routingResult,
           internalEvent: {
@@ -200,7 +219,6 @@ export async function openNextHandler(
             preprocessedEvent,
           )
         : "middleware";
-      const store = globalThis.__openNextAls.getStore();
       if (store) {
         store.mergeHeadersPriority = mergeHeadersPriority;
         store.keepsNoStoreCacheControl =
@@ -235,6 +253,33 @@ export async function openNextHandler(
       return internalResult;
     },
   );
+}
+
+/**
+ * Takes the fallback shell revalidation param out of a request.
+ *
+ * The param is removed from every request so that it never reaches the page. It only marks a
+ * fallback shell revalidation on a verified ISR revalidation request.
+ *
+ * @param internalEvent The incoming request
+ * @param isISRRevalidation Whether the request is a verified ISR revalidation
+ * @returns The request without the param, and whether it is a fallback shell revalidation
+ */
+export function takeFallbackShellRevalidationParam(
+  internalEvent: InternalEvent,
+  isISRRevalidation: boolean,
+): { internalEvent: InternalEvent; isFallbackShellRevalidation: boolean } {
+  if (!(FALLBACK_SHELL_REVALIDATION_PARAM in internalEvent.query)) {
+    return { internalEvent, isFallbackShellRevalidation: false };
+  }
+  const { [FALLBACK_SHELL_REVALIDATION_PARAM]: value, ...query } =
+    internalEvent.query;
+  const url = new URL(internalEvent.url);
+  url.searchParams.delete(FALLBACK_SHELL_REVALIDATION_PARAM);
+  return {
+    internalEvent: { ...internalEvent, url: url.href, query },
+    isFallbackShellRevalidation: isISRRevalidation && value === "1",
+  };
 }
 
 /**
