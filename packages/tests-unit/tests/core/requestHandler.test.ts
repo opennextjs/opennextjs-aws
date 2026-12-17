@@ -1,10 +1,15 @@
+import { Writable } from "node:stream";
 import { HtmlPages } from "@opennextjs/aws/adapters/config/index.js";
 import {
   handleNoFallbackError,
   openNextHandler,
 } from "@opennextjs/aws/core/requestHandler.js";
 import routingHandler from "@opennextjs/aws/core/routingHandler.js";
-import type { RoutingResult } from "@opennextjs/aws/types/open-next.js";
+import type {
+  RoutingResult,
+  StreamCreator,
+} from "@opennextjs/aws/types/open-next.js";
+import { emptyReadableStream } from "@opennextjs/aws/utils/stream.js";
 import { vi } from "vitest";
 
 const { requestHandler, nextHandler, getRouteMatchMetadata } = vi.hoisted(
@@ -583,6 +588,66 @@ describe("openNextHandler request context", () => {
       }
     },
   );
+
+  describe("streaming the HTML pages cache policy", () => {
+    const htmlPageCacheControl =
+      "public, max-age=0, s-maxage=31536000, must-revalidate";
+
+    beforeEach(() => {
+      HtmlPages.push(routingResult.internalEvent.rawPath);
+    });
+
+    afterEach(() => {
+      HtmlPages.pop();
+    });
+
+    /**
+     * Returns a stream creator recording the streamed response headers.
+     *
+     * @returns The stream creator and the recorded headers
+     */
+    function createStreamCreator() {
+      const preludes: Parameters<StreamCreator["writeHeaders"]>[0][] = [];
+      const streamCreator: StreamCreator = {
+        writeHeaders: (prelude) => {
+          preludes.push(prelude);
+          return new Writable({
+            write: (_chunk, _encoding, callback) => callback(),
+          });
+        },
+      };
+      return { streamCreator, preludes };
+    }
+
+    it("sets it on a response from Next.js", async () => {
+      vi.mocked(routingHandler).mockResolvedValue(routingResult);
+      nextHandler.mockImplementation((_req, res) => {
+        res.end();
+      });
+      const { streamCreator, preludes } = createStreamCreator();
+
+      await openNextHandler(routingResult.internalEvent, { streamCreator });
+
+      expect(preludes[0]?.headers["cache-control"]).toBe(htmlPageCacheControl);
+    });
+
+    it("does not set it on a result of the routing", async () => {
+      vi.mocked(routingHandler).mockResolvedValue({
+        type: "core",
+        statusCode: 307,
+        headers: { Location: "/fr" },
+        body: emptyReadableStream(),
+        isBase64Encoded: false,
+      });
+      const { streamCreator, preludes } = createStreamCreator();
+
+      await openNextHandler(routingResult.internalEvent, { streamCreator });
+
+      expect(preludes[0]?.statusCode).toBe(307);
+      expect(preludes[0]?.headers["cache-control"]).toBeUndefined();
+      expect(nextHandler).not.toHaveBeenCalled();
+    });
+  });
 
   /**
    * Runs `openNextHandler` and returns the request context seen by Next.js.

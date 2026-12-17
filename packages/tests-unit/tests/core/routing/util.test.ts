@@ -794,15 +794,17 @@ describe("fixCacheHeaderForHtmlPages", () => {
        *
        * @param rawPath The path of the request
        * @param requestHeaders The headers of the request
+       * @param cookies The cookies of the request
        * @returns The cache-control header, `undefined` when not set
        */
       function getCacheControl(
         rawPath: string,
         requestHeaders: Record<string, string> = {},
+        cookies: Record<string, string> = {},
       ) {
         const headers: Record<string, string> = {};
         fixCacheHeaderForHtmlPages(
-          { rawPath, cookies: {}, headers: requestHeaders } as any,
+          { rawPath, cookies, headers: requestHeaders } as any,
           headers,
         );
         return headers["cache-control"];
@@ -881,8 +883,33 @@ describe("fixCacheHeaderForHtmlPages", () => {
         },
       );
 
+      it("should set cache-control header for the requests rewritten to the error pages", () => {
+        // The rewritten path has no basePath
+        config.HtmlPages.push("/404", "/500");
+
+        expect(getCacheControl("/404")).toBe(errorCacheControl);
+        expect(getCacheControl("/500")).toBe(errorCacheControl);
+      });
+
       it.each(trailingSlashes)(
-        "should set cache-control header for the localized home page (trailing slash: %s)",
+        "should set cache-control header for the localized error pages (trailing slash: %s)",
+        (trailingSlash) => {
+          config.NextConfig.i18n = {
+            defaultLocale: "en",
+            locales: ["en", "fr"],
+          };
+          config.HtmlPages.push("/en/404", "/fr/404", "/en/500", "/fr/500");
+
+          for (const path of ["/404", "/500", "/en/404", "/fr/500"]) {
+            expect(getCacheControl(toRawPath(path, trailingSlash))).toBe(
+              errorCacheControl,
+            );
+          }
+        },
+      );
+
+      it.each(trailingSlashes)(
+        "should set cache-control header for the localized home pages (trailing slash: %s)",
         (trailingSlash) => {
           config.NextConfig.i18n = {
             defaultLocale: "en",
@@ -890,12 +917,50 @@ describe("fixCacheHeaderForHtmlPages", () => {
           };
           config.HtmlPages.push("/en", "/fr");
 
-          expect(getCacheControl(toRawPath("/", trailingSlash))).toBe(
+          expect(getCacheControl(toRawPath("/en", trailingSlash))).toBe(
             htmlPageCacheControl,
           );
           expect(getCacheControl(toRawPath("/fr", trailingSlash))).toBe(
             htmlPageCacheControl,
           );
+        },
+      );
+
+      it.each(trailingSlashes)(
+        "should not set cache-control header for the root with locale detection (trailing slash: %s)",
+        (trailingSlash) => {
+          config.NextConfig.i18n = {
+            defaultLocale: "en",
+            locales: ["en", "fr"],
+          };
+          config.HtmlPages.push("/en", "/fr");
+          const rawPath = toRawPath("/", trailingSlash);
+
+          expect(getCacheControl(rawPath)).toBeUndefined();
+          expect(
+            getCacheControl(rawPath, { "accept-language": "fr" }),
+          ).toBeUndefined();
+          expect(
+            getCacheControl(rawPath, {}, { NEXT_LOCALE: "fr" }),
+          ).toBeUndefined();
+        },
+      );
+
+      it.each(trailingSlashes)(
+        "should set cache-control header for the root without locale detection (trailing slash: %s)",
+        (trailingSlash) => {
+          config.NextConfig.i18n = {
+            defaultLocale: "en",
+            locales: ["en", "fr"],
+            localeDetection: false,
+          };
+          config.HtmlPages.push("/en", "/fr");
+
+          expect(
+            getCacheControl(toRawPath("/", trailingSlash), {
+              "accept-language": "fr",
+            }),
+          ).toBe(htmlPageCacheControl);
         },
       );
 
