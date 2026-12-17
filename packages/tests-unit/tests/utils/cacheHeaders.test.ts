@@ -1,6 +1,8 @@
 import {
   NO_STORE_CACHE_CONTROL,
   fixCacheControlForError,
+  hasPreviewModeCookie,
+  resolveCacheControl,
 } from "@opennextjs/aws/utils/cacheHeaders.js";
 import { vi } from "vitest";
 
@@ -67,5 +69,95 @@ describe("fixCacheControlForError", () => {
     fixCacheControlForError(headers, 404);
 
     expect(headers["cache-control"]).toBe(NO_STORE_CACHE_CONTROL);
+  });
+});
+
+describe("resolveCacheControl", () => {
+  const PUBLIC = "public, s-maxage=600";
+
+  it.each([
+    "private",
+    "no-store",
+    "no-cache",
+    "public, no-cache",
+    " PRIVATE , max-age=0",
+  ])("should keep %s", (value) => {
+    expect(resolveCacheControl(value, PUBLIC)).toBe(value);
+  });
+
+  it("should handle a list of values", () => {
+    expect(resolveCacheControl(["public", "no-store"], PUBLIC)).toBe(
+      "public,no-store",
+    );
+    expect(resolveCacheControl(["public", "s-maxage=60"], PUBLIC)).toBe(PUBLIC);
+  });
+
+  it.each([
+    undefined,
+    "",
+    "public, s-maxage=600",
+    "s-maxage=60, stale-while-revalidate=30",
+    "max-age=0, must-revalidate",
+    "privately",
+    "x-no-store",
+    // Qualified directives only apply to the listed header fields
+    'private="set-cookie", s-maxage=60',
+    'no-cache="set-cookie", s-maxage=60',
+    'private="x-a, no-store, x-b", s-maxage=60',
+  ])("should not keep %s", (value) => {
+    expect(resolveCacheControl(value, PUBLIC)).toBe(PUBLIC);
+  });
+
+  it.each([PUBLIC, 'private="set-cookie", s-maxage=60'])(
+    "should replace an initial value that allows shared caches (%s)",
+    (initialValue) => {
+      expect(resolveCacheControl("private, no-store", initialValue)).toBe(
+        "private, no-store",
+      );
+    },
+  );
+
+  it.each([
+    ["private, no-store", "public, no-cache", "private, no-store"],
+    ["private, no-store", "private, max-age=60", "private, no-store"],
+    ["no-cache", "private, no-store", "private, no-store"],
+    ["private, max-age=300", "private, no-store", "private, no-store"],
+    [
+      "private, max-age=300",
+      "public, no-cache",
+      "private, max-age=300, no-cache",
+    ],
+    [
+      "public, no-cache",
+      "private, max-age=300",
+      "private, max-age=300, no-cache",
+    ],
+    ["private, no-cache", "no-cache", "private, no-cache"],
+    ["private", "private, no-cache", "private, no-cache"],
+  ])(
+    "resolves handler %s and middleware %s to %s",
+    (handler, initial, expected) => {
+      expect(resolveCacheControl(handler, initial)).toBe(expected);
+    },
+  );
+
+  it("preserves a resolved no-store policy identical to the dynamic page default", () => {
+    expect(resolveCacheControl(NO_STORE_CACHE_CONTROL, PUBLIC)).toBe(
+      NO_STORE_CACHE_CONTROL,
+    );
+  });
+});
+
+describe("hasPreviewModeCookie", () => {
+  it.each([
+    "__prerender_bypass=abc",
+    "a=1; __prerender_bypass=abc",
+    "__next_preview_data=xyz; b=2",
+  ])("should be true for %s", (cookie) => {
+    expect(hasPreviewModeCookie(cookie)).toBe(true);
+  });
+
+  it.each([undefined, "", "a=1; b=2"])("should be false for %s", (cookie) => {
+    expect(hasPreviewModeCookie(cookie)).toBe(false);
   });
 });

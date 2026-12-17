@@ -63,6 +63,15 @@ interface OpenNextRequestContext {
   isISRRevalidation?: boolean;
   mergeHeadersPriority?: "middleware" | "handler";
   /**
+   * Whether a handler `cache-control` equal to `NO_STORE_CACHE_CONTROL` is kept over the middleware
+   * and `next.config` one (see `OpenNextNodeResponse.flushHeaders`).
+   *
+   * Next.js sets that value as the default of dynamic pages, which those headers can replace. It is
+   * kept for a draft or preview mode request (Next.js sets the same value in draft mode) and for an
+   * API route or App Router route handler (Next.js never sets that default there).
+   */
+  keepsNoStoreCacheControl?: boolean;
+  /**
    * Last modified time of the cache entry (used in main functions, only available for ISR/SSG).
    *
    * Sent to the revalidation queue in `MessageBody.lastModified` and used to compute

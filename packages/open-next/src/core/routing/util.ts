@@ -33,6 +33,7 @@ import {
   OPEN_NEXT_REVALIDATED_HEADER,
   PRERENDER_REVALIDATE_HEADER,
   fixCacheControlForError,
+  resolveCacheControl,
 } from "../../utils/cacheHeaders.js";
 import { localizePath } from "./i18n/index.js";
 import { generateMessageGroupId } from "./queue.js";
@@ -335,13 +336,13 @@ function getHtmlPagePath(internalEvent: InternalEvent): string | undefined {
 }
 
 /**
- * Sets the cache-control header for fully static HTML pages and error pages.
+ * Sets the static HTML cache policy without weakening a response's cache restrictions.
  *
  * HTML pages are cached by the CDN while error pages (`/404` and `/500`) must not be cached.
  *
- * @param internalEvent The request
- * @param headers The response headers, updated in place
- *
+ * @param internalEvent The routed request
+ * @param headers The outgoing headers to update in place
+ * @returns Nothing
  * @__PURE__
  */
 export function fixCacheHeaderForHtmlPages(
@@ -372,8 +373,10 @@ export function fixCacheHeaderForHtmlPages(
     HtmlPages.includes(path) &&
     !internalEvent.headers["x-middleware-prefetch"]
   ) {
-    headers[CACHE_CONTROL_HEADER] =
-      "public, max-age=0, s-maxage=31536000, must-revalidate";
+    headers[CACHE_CONTROL_HEADER] = resolveCacheControl(
+      headers[CACHE_CONTROL_HEADER],
+      "public, max-age=0, s-maxage=31536000, must-revalidate",
+    );
   }
 }
 
@@ -504,7 +507,10 @@ export async function revalidateIfRequired(
 }
 
 /**
+ * Adjusts the shared-cache lifetime for ISR without discarding storage or validation restrictions.
  *
+ * @param headers The outgoing headers to update in place
+ * @returns Nothing
  * @__PURE__
  */
 export function fixISRHeaders(headers: OutgoingHttpHeaders) {
@@ -533,8 +539,10 @@ export function fixISRHeaders(headers: OutgoingHttpHeaders) {
       // calculate age
       const age = Math.round((Date.now() - _lastModified) / 1000);
       const remainingTtl = Math.max(sMaxAge - age, 1);
-      headers[CACHE_CONTROL_HEADER] =
-        `s-maxage=${remainingTtl}, stale-while-revalidate=2592000`;
+      headers[CACHE_CONTROL_HEADER] = resolveCacheControl(
+        headers[CACHE_CONTROL_HEADER],
+        `s-maxage=${remainingTtl}, stale-while-revalidate=2592000`,
+      );
     }
   }
   if (headers[NEXTJS_CACHE_HEADER] !== "STALE") return;
@@ -543,7 +551,10 @@ export function fixISRHeaders(headers: OutgoingHttpHeaders) {
   // In order for CloudFront SWR to work, we set the stale-while-revalidate value to 2 seconds
   // This will cause CloudFront to cache the stale data for a short period of time while we revalidate in the background
   // Once the revalidation is complete, CloudFront will serve the fresh data
-  headers[CACHE_CONTROL_HEADER] = "s-maxage=2, stale-while-revalidate=2592000";
+  headers[CACHE_CONTROL_HEADER] = resolveCacheControl(
+    headers[CACHE_CONTROL_HEADER],
+    "s-maxage=2, stale-while-revalidate=2592000",
+  );
 }
 
 /**

@@ -16,9 +16,23 @@ export function middleware(request: NextRequest) {
     return NextResponse.rewrite(url);
   }
 
+  // For: cache-control.test.ts (`trailingSlash` is enabled)
+  if (pathname === "/cache-control-middleware/ssr/") {
+    return NextResponse.next({
+      headers: { "cache-control": "public, s-maxage=300" },
+    });
+  }
+  if (pathname === "/cache-control-middleware/gate/") {
+    return NextResponse.next({
+      headers: { "cache-control": "private, no-store" },
+    });
+  }
+
   return NextResponse.next({
     headers: {
       "x-from-middleware": "true",
+      "x-test-pathname": pathname,
+      "x-middleware-locale": request.nextUrl.locale,
       // We need to disable caching in cloudfront to ensure we always hit the origin for this test
       "cache-control": "private, no-store",
     },
@@ -26,5 +40,11 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/rewrite-client-path/:path*", "/revalidate/:path*"],
+  matcher: [
+    "/",
+    "/ssr",
+    "/rewrite-client-path/:path*",
+    "/revalidate/:path*",
+    "/cache-control-middleware/:path*",
+  ],
 };

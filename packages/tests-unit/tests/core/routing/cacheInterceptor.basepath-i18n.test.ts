@@ -44,12 +44,21 @@ describe.each([
   "cacheInterceptor with basePath and i18n (next %s)",
   (nextVersion, getKey) => {
     it.each([
-      ["/docs", "/", "/en"],
-      ["/docs/page", "/page", "/en/page"],
-      ["/docs/fr/page", "/page", "/fr/page"],
+      ["/docs", "/", "/en", {}],
+      ["/docs/page", "/page", "/en/page", {}],
+      ["/docs/fr/page", "/page", "/fr/page", {}],
+      [
+        "/docs/page",
+        "/page",
+        "/en/page",
+        {
+          headers: { "accept-language": "fr" },
+          cookies: { NEXT_LOCALE: "fr" },
+        },
+      ],
     ])(
-      "should look up %s without the basePath",
-      async (rawPath, page, pathname) => {
+      "looks up %s using page %s and pathname %s with preferences %o",
+      async (rawPath, page, pathname, preferences) => {
         vi.stubGlobal("nextVersion", nextVersion);
         const get = vi.fn().mockResolvedValue(undefined);
         vi.stubGlobal("incrementalCache", { get });
@@ -61,6 +70,7 @@ describe.each([
           method: "GET",
           headers: {},
           cookies: {},
+          ...preferences,
           query: {},
           remoteAddress: "::1",
           body: Buffer.alloc(0),

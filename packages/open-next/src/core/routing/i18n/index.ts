@@ -4,10 +4,38 @@ import type { InternalEvent, InternalResult } from "types/open-next";
 
 import { emptyReadableStream } from "utils/stream.js";
 import { debug } from "../../../adapters/logger.js";
-import { constructNextUrl, convertToQueryString } from "../util.js";
+import {
+  constructNextUrl,
+  convertToQueryString,
+  removeBasePath,
+} from "../util.js";
 import { acceptLanguage } from "./accept-header";
 
 type LocaleSource = "preferred" | "default";
+
+/**
+ * Returns the configured locale matching a value, case-insensitively as in Next.js.
+ *
+ * @param value The value to match
+ * @returns The configured locale, `undefined` when the value is missing or not a configured locale
+ */
+function findLocale(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const lowercasedValue = value.toLowerCase();
+  return NextConfig.i18n?.locales.find(
+    (locale) => locale.toLowerCase() === lowercasedValue,
+  );
+}
+
+/**
+ * Returns the configured locale matching the first segment, case-insensitively as in Next.js.
+ *
+ * @param path The path to check, without the basePath
+ * @returns The configured locale, `undefined` when the path does not start with a locale
+ */
+function findPathLocale(path: string): string | undefined {
+  return findLocale(path.split("/", 2)[1]);
+}
 
 /**
  * Checks the first segment against the configured locales, case-insensitively as in Next.js.
@@ -16,31 +44,7 @@ type LocaleSource = "preferred" | "default";
  * @returns Whether the path starts with a locale
  */
 export function isLocalizedPath(path: string): boolean {
-  const segment = path.split("/", 2)[1]?.toLowerCase();
-  return (
-    NextConfig.i18n?.locales.some(
-      (locale) => locale.toLowerCase() === segment,
-    ) ?? false
-  );
-}
-
-/**
- * Returns the configured locale set by the `NEXT_LOCALE` cookie.
- *
- * The cookie is matched case-insensitively, as in Next.js.
- * See https://github.com/vercel/next.js/blob/canary/packages/next/src/shared/lib/i18n/get-locale-redirect.ts
- *
- * @param cookies The request cookies
- * @returns The configured locale, `undefined` when the cookie is missing or not a configured locale
- */
-function getLocaleFromCookie(
-  cookies: Record<string, string>,
-): string | undefined {
-  const i18n = NextConfig.i18n;
-  const nextLocale = cookies.NEXT_LOCALE?.toLowerCase();
-  return nextLocale
-    ? i18n?.locales.find((locale) => nextLocale === locale.toLowerCase())
-    : undefined;
+  return findPathLocale(path) !== undefined;
 }
 
 /**
@@ -117,13 +121,15 @@ export function detectDomainLocale({
  *
  * @param internalEvent The request supplying the host and visitor preferences
  * @param i18n The locale configuration
- * @param localeSource Whether to consider visitor preferences
- * @returns The selected locale, falling back to the domain or configured default
+ * @param localeSource `"default"` uses the domain default or `i18n.defaultLocale` for routing.
+ *   `"preferred"` also checks the cookie, then `Accept-Language`, before falling back
+ *   to `i18n.defaultLocale` when locale detection is enabled.
+ * @returns The selected locale
  */
 export function detectLocale(
   internalEvent: InternalEvent,
   i18n: i18nConfig,
-  localeSource: LocaleSource = "preferred",
+  localeSource: LocaleSource,
 ): string {
   const domainLocale = detectDomainLocale({
     hostname: internalEvent.headers.host,
@@ -132,7 +138,7 @@ export function detectLocale(
     return domainLocale?.defaultLocale ?? i18n.defaultLocale;
   }
 
-  const cookiesLocale = getLocaleFromCookie(internalEvent.cookies);
+  const cookiesLocale = findLocale(internalEvent.cookies.NEXT_LOCALE);
   const preferredLocale = getAcceptPreferredLocale(internalEvent, i18n);
   debug({
     cookiesLocale,
@@ -153,13 +159,9 @@ export function detectLocale(
  * Localizes the routing path after any basePath, as Next.js matchers expect.
  *
  * @param internalEvent The request to localize
- * @param localeSource Which locale to use when the path has none
  * @returns The localized path, unchanged when i18n is not configured or the path is already localized
  */
-export function localizePath(
-  internalEvent: InternalEvent,
-  localeSource: LocaleSource = "preferred",
-): string {
+export function localizePath(internalEvent: InternalEvent): string {
   const { rawPath } = internalEvent;
   if (!NextConfig.i18n) return rawPath;
   const basePath = NextConfig.basePath;
@@ -168,31 +170,54 @@ export function localizePath(
       ? basePath
       : "";
   // Keep the empty suffix distinct from "/": /docs and /docs/ match differently.
+  return prefix + localizePathname(internalEvent, rawPath.slice(prefix.length));
+}
+
+/**
+ * Returns the locale of a routed request, used as the `locale` request meta.
+ *
+ * As in Next.js, this is the locale of the path after rewrites, then of the requested path, then the default locale.
+ * The visitor preferences are ignored.
+ * See https://github.com/vercel/next.js/blob/v16.5.0/packages/next/src/server/lib/router-utils/resolve-routes.ts#L248-L252
+ * (updated by rewrites at L805 and L975).
+ *
+ * @param internalEvent The request, supplying the requested path and the host for the domain default locale
+ * @param rawPath The path after rewrites
+ * @returns The locale, `undefined` when i18n is not configured
+ */
+export function getRequestLocale(
+  internalEvent: InternalEvent,
+  rawPath: string,
+): string | undefined {
+  const i18n = NextConfig.i18n;
+  if (!i18n) return undefined;
   return (
-    prefix +
-    localizePathname(internalEvent, rawPath.slice(prefix.length), localeSource)
+    findPathLocale(removeBasePath(rawPath)) ??
+    findPathLocale(removeBasePath(internalEvent.rawPath)) ??
+    detectLocale(internalEvent, i18n, "default")
   );
 }
 
 /**
- * Prepends a locale to a basePath-free pathname unless it already has one.
+ * Prepends the default locale to a basePath-free pathname unless it already has a locale.
  *
- * @param internalEvent The request used to detect the locale
+ * As in Next.js, the locale preferred by the visitor is ignored: it is only used to redirect `/`.
+ * See https://github.com/vercel/next.js/blob/v16.5.0/packages/next/src/server/lib/router-utils/resolve-routes.ts#L254-L268
+ *
+ * @param internalEvent The request supplying the host for the domain default locale
  * @param pathname The pathname, without the basePath
- * @param localeSource Which locale to use when the path has none
  * @returns The localized pathname, unchanged when i18n is not configured or the pathname is already localized
  */
 export function localizePathname(
   internalEvent: InternalEvent,
   pathname: string,
-  localeSource: LocaleSource = "preferred",
 ): string {
   const i18n = NextConfig.i18n;
   if (!i18n || isLocalizedPath(pathname)) {
     return pathname;
   }
 
-  return `/${detectLocale(internalEvent, i18n, localeSource)}${pathname}`;
+  return `/${detectLocale(internalEvent, i18n, "default")}${pathname}`;
 }
 
 /**
@@ -217,7 +242,7 @@ export function handleLocaleRedirect(
   }
   const preferredLocale = getAcceptPreferredLocale(internalEvent, i18n);
 
-  const detectedLocale = detectLocale(internalEvent, i18n);
+  const detectedLocale = detectLocale(internalEvent, i18n, "preferred");
 
   const domainLocale = detectDomainLocale({
     hostname: internalEvent.headers.host,

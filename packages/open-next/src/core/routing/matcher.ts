@@ -12,6 +12,7 @@ import type { InternalEvent, InternalResult } from "types/open-next";
 import { FORWARDED_ACTION_PLACEHOLDER } from "utils/forwardedAction";
 import {
   decodePathParams,
+  isFilePath,
   normalizeRepeatedSlashes,
 } from "utils/normalize-path";
 import { emptyReadableStream, toReadableStream } from "utils/stream";
@@ -589,9 +590,13 @@ function handleRepeatedSlashRedirect(
  * path, including API routes, and run before the middleware so that it always sees the canonical
  * pathname.
  *
- * With `trailingSlash`, data requests (`/_next/data/<buildId>/*.json`) are not redirected.
- * Without it, a data request for a path with a trailing slash is redirected to the page, without the
- * internal `__nextDataReq` query parameter.
+ * With `trailingSlash`, a `/` is added unless the last segment looks like a file (see `isFilePath`), and the
+ * trailing `/` of a path whose last segment looks like a file is removed (`/docs/v1.2/` to `/docs/v1.2`).
+ * Without `trailingSlash`, the trailing `/` is removed.
+ *
+ * Data requests (`/_next/data/<buildId>/*.json`) are converted by `fixDataPage` to the path of their page, which is
+ * canonical except for `<page>/.json` without `trailingSlash` and `<file>/.json` with it. Those are redirected to
+ * the page, without the internal `__nextDataReq` query parameter, so that the middleware only sees canonical paths.
  * See https://github.com/vercel/next.js/blob/324b297/packages/next/src/lib/load-custom-routes.ts#L791-L849
  *
  * @param event The incoming request
@@ -616,12 +621,8 @@ function handleTrailingSlashRedirect(
 
   if (
     NextConfig.trailingSlash &&
-    // Data requests (`/_next/data/<buildId>/*.json`) are never redirected, as with Next.js.
-    // The header is set by `fixDataPage`, a client supplied value is removed by the routing handler.
-    // The `__nextDataReq` query parameter can not be used as it is set by the client.
-    event.headers["x-nextjs-data"] !== "1" &&
     !event.rawPath.endsWith("/") &&
-    !event.rawPath.match(/[\w-]+\.[\w]+$/g)
+    !isFilePath(event.rawPath)
   ) {
     const headersLocation = event.url.split("?");
     return {
@@ -638,15 +639,16 @@ function handleTrailingSlashRedirect(
     // eslint-disable-next-line sonarjs/elseif-without-else
   }
   if (
-    !NextConfig.trailingSlash &&
     event.rawPath.endsWith("/") &&
-    event.rawPath !== "/"
+    event.rawPath !== "/" &&
+    (!NextConfig.trailingSlash || isFilePath(event.rawPath.slice(0, -1)))
   ) {
     const queryIndex = event.url.indexOf("?");
     const pathname =
       queryIndex === -1 ? event.url : event.url.slice(0, queryIndex);
     const search = queryIndex === -1 ? "" : event.url.slice(queryIndex + 1);
-    // A data request (e.g. `/_next/data/<buildId>/page/.json`) is redirected to the page.
+    // A data request (e.g. `/_next/data/<buildId>/page/.json`, or `<file>/.json` with `trailingSlash`) is
+    // redirected to the page.
     // `__nextDataReq` is added by `fixDataPage`, Next.js does not keep it in the location.
     let query = search;
     if (event.headers["x-nextjs-data"] === "1") {
@@ -706,10 +708,19 @@ export function handleRedirects(
  * A data request is `<basePath>/_next/data/<buildId>/<page>.json`. Its page path becomes the `rawPath` and the
  * `url` pathname (the origin is kept), and it is flagged with `__nextDataReq` and the `x-nextjs-data` header.
  *
+ * As in Next.js, the page path is the pathname of the page request, so that the middleware sees the same pathname
+ * for the page and its data:
+ * - `/index` is `/`, or `<basePath>` with a basePath. Unlike Next.js (`denormalizePagePath`), `/index/foo` is kept
+ *   as is, which the middleware and the routing both see.
+ * - With `trailingSlash`, a `/` is appended unless the last segment looks like a file (`/docs/v1.2`), as for the
+ *   page. `<file>/.json` keeps its `/` and is redirected to the page by `handleRedirects`.
+ * See https://github.com/vercel/next.js/blob/v15.5.9/packages/next/src/server/lib/router-utils/resolve-routes.ts#L399-L441
+ *
  * @param internalEvent The incoming request
  * @param buildId The buildId of the app
- * @returns A 404 for any other path under `/_next/data/` or `<basePath>/_next/data/`,
- *   the request for the page for a data request, the unchanged request otherwise
+ * @returns A 404 for a path under `/_next/data/` or `<basePath>/_next/data/` that is not for this build, or whose
+ *   page path is under `/_next/` or `/<locale>/_next/`; the request for the page for a data request; the unchanged
+ *   request otherwise
  * @throws {TypeError} When the URL of a data request is invalid
  */
 export function fixDataPage(
@@ -724,8 +735,19 @@ export function fixDataPage(
   }
   // The trailing `/` ensures the buildId is a full path segment
   const dataPattern = `${dataPrefix}${buildId}/`;
-  // Return 404 for paths under `/_next/data/` that are not data requests for this build
-  if (!rawPath.startsWith(dataPattern)) {
+  // Keep the leading `/` of the page path
+  const pagePath = rawPath.slice(dataPattern.length - 1);
+  const pagePathWithoutLocale = isLocalizedPath(pagePath)
+    ? pagePath.replace(/^\/[^/]+/, "")
+    : pagePath;
+  // Return 404 for paths under `/_next/data/` that are not data requests for this build.
+  // No page is served under `/_next/`, with or without a locale: a nested data request
+  // (`/_next/data/<buildId>/[<locale>/]_next/data/...`) would otherwise reach the middleware with a pathname that
+  // `NextURL` does not unwrap (it ends with `/`, or it starts with a locale), while Next.js unwraps it.
+  if (
+    !rawPath.startsWith(dataPattern) ||
+    /^\/_next\//i.test(pagePathWithoutLocale)
+  ) {
     return {
       type: internalEvent.type,
       statusCode: 404,
@@ -737,11 +759,16 @@ export function fixDataPage(
     };
   }
 
-  if (rawPath.endsWith(".json")) {
-    const newPath = `${basePath}${rawPath
-      // Keep the leading `/` of the page path
-      .slice(dataPattern.length - 1, -".json".length)
-      .replace(/^\/index$/, "/")}`;
+  if (pagePath.endsWith(".json")) {
+    const page = pagePath.slice(0, -".json".length);
+    let newPath = page === "/index" ? basePath || "/" : `${basePath}${page}`;
+    if (
+      NextConfig.trailingSlash &&
+      !newPath.endsWith("/") &&
+      !isFilePath(newPath)
+    ) {
+      newPath += "/";
+    }
     query.__nextDataReq = "1";
 
     return {

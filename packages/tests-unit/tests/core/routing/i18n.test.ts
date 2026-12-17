@@ -1,5 +1,6 @@
 import { NextConfig } from "@opennextjs/aws/adapters/config/index.js";
 import {
+  getRequestLocale,
   handleLocaleRedirect,
   localizePath,
   localizePathname,
@@ -96,71 +97,26 @@ describe("localizePath", () => {
     expect(result).toEqual("/fr/foo");
   });
 
-  it("should get locale from cookies if NEXT_LOCALE cookie is set to a valid locale", () => {
-    const event = createEvent({
-      url: "http://localhost/foo",
-      cookies: {
-        NEXT_LOCALE: "fr",
+  // Next.js only uses the visitor preferences to redirect `/`.
+  it.each([
+    ["a NEXT_LOCALE cookie", { cookies: { NEXT_LOCALE: "fr" } }],
+    ["an invalid NEXT_LOCALE cookie", { cookies: { NEXT_LOCALE: "pt" } }],
+    ["an accept-language header", { headers: { "accept-language": "fr" } }],
+    [
+      "a malformed accept-language header",
+      { headers: { "accept-language": "en-US,fr;q=0.9;q=0.9" } },
+    ],
+    [
+      "both a NEXT_LOCALE cookie and an accept-language header",
+      {
+        headers: { "accept-language": "fr-FR,fr;q=0.9" },
+        cookies: { NEXT_LOCALE: "fr" },
       },
-    });
+    ],
+  ])("should use the default locale with %s", (_, preference) => {
+    const event = createEvent({ url: "http://localhost/foo", ...preference });
 
-    const result = localizePath(event);
-
-    expect(result).toEqual("/fr/foo");
-  });
-
-  it("should fallback on default locale if NEXT_LOCALE cookie is set to an invalid locale", () => {
-    const event = createEvent({
-      url: "http://localhost/foo",
-      cookies: {
-        NEXT_LOCALE: "pt",
-      },
-    });
-
-    const result = localizePath(event);
-
-    expect(result).toEqual("/en/foo");
-  });
-
-  it("should use accept-language header if no cookie are present", () => {
-    const event = createEvent({
-      url: "http://localhost/foo",
-      headers: {
-        "accept-language": "fr",
-      },
-    });
-
-    const result = localizePath(event);
-
-    expect(result).toEqual("/fr/foo");
-  });
-
-  it.each(["en-US,fr;q=0.9;q=0.9", "fr;foo=bar", ";q=0.5,fr"])(
-    "should ignore a malformed accept-language header: %s",
-    (header) => {
-      const event = createEvent({
-        url: "http://localhost/foo",
-        headers: {
-          "accept-language": header,
-        },
-      });
-
-      expect(localizePath(event)).toEqual("/en/foo");
-    },
-  );
-
-  it("should use the NEXT_LOCALE cookie with a malformed accept-language header", () => {
-    const event = createEvent({
-      url: "http://localhost/foo",
-      headers: {
-        "accept-language": "en-US,en;q=0.9;q=0.9",
-      },
-      cookies: {
-        NEXT_LOCALE: "fr",
-      },
-    });
-
-    expect(localizePath(event)).toEqual("/fr/foo");
+    expect(localizePath(event)).toEqual("/en/foo");
   });
 
   it("should fallback to default locale if no cookie or header are set", () => {
@@ -222,54 +178,49 @@ describe("localizePath", () => {
     i18nSpy.mockRestore();
   });
 
-  describe("with the default locale", () => {
-    it.each([
-      ["a NEXT_LOCALE cookie", { cookies: { NEXT_LOCALE: "fr" } }],
-      [
-        "an accept-language header",
-        { headers: { "accept-language": "fr-FR,fr;q=0.9" } },
-      ],
-    ])("should ignore %s", (_, preference) => {
-      const event = createEvent({ url: "http://localhost/foo", ...preference });
-
-      expect(localizePath(event)).toEqual("/fr/foo");
-      expect(localizePath(event, "default")).toEqual("/en/foo");
+  describe("with domains", () => {
+    beforeEach(() => {
+      vi.spyOn(NextConfig, "i18n", "get").mockReturnValue({
+        defaultLocale: "en",
+        locales: ["en", "fr"],
+        domains: [
+          {
+            domain: "mydomain.com",
+            defaultLocale: "en",
+          },
+          {
+            domain: "mydomain.fr",
+            defaultLocale: "fr",
+          },
+        ],
+      });
     });
 
-    it("should keep the locale of the path", () => {
-      const event = createEvent({ url: "http://localhost/fr/foo" });
-
-      expect(localizePath(event, "default")).toEqual("/fr/foo");
+    afterEach(() => {
+      vi.restoreAllMocks();
     });
 
     it.each(["mydomain.fr", "MyDomain.FR", "mydomain.fr:443", "mydomain.fr:"])(
       "uses the domain default locale for host %s",
       (host) => {
-        const i18nSpy = vi.spyOn(NextConfig, "i18n", "get").mockReturnValue({
-          defaultLocale: "en",
-          locales: ["en", "fr"],
-          domains: [
-            {
-              domain: "mydomain.com",
-              defaultLocale: "en",
-            },
-            {
-              domain: "mydomain.fr",
-              defaultLocale: "fr",
-            },
-          ],
-        });
-
         const event = createEvent({
           url: `https://${host}/foo`,
           headers: { host },
         });
 
-        expect(localizePath(event, "default")).toEqual("/fr/foo");
-
-        i18nSpy.mockRestore();
+        expect(localizePath(event)).toEqual("/fr/foo");
       },
     );
+
+    it("uses the domain default locale over the visitor preferences", () => {
+      const event = createEvent({
+        url: "https://mydomain.com/foo",
+        headers: { host: "mydomain.com", "accept-language": "fr" },
+        cookies: { NEXT_LOCALE: "fr" },
+      });
+
+      expect(localizePath(event)).toEqual("/en/foo");
+    });
   });
 
   describe("with a basePath", () => {
@@ -310,37 +261,20 @@ describe("localizePath", () => {
       },
     );
 
-    it("should use the detected locale", () => {
-      const event = createEvent({
-        url: "http://localhost/docs/admin",
-        cookies: { NEXT_LOCALE: "fr" },
-      });
-
-      expect(localizePath(event)).toEqual("/docs/fr/admin");
-    });
-
-    it("should use the detected locale for the basePath root", () => {
-      const event = createEvent({
-        url: "http://localhost/docs",
-        cookies: { NEXT_LOCALE: "fr" },
-      });
-
-      expect(localizePath(event)).toEqual("/docs/fr");
-    });
-
     it.each([
       ["/docs/admin", "/docs/en/admin"],
       ["/docs", "/docs/en"],
       ["/docs/fr/admin", "/docs/fr/admin"],
     ])(
-      "should localize %s with the default locale after the basePath",
+      "should localize %s with the default locale after the basePath, ignoring the visitor preferences",
       (path, expected) => {
         const event = createEvent({
           url: `http://localhost${path}`,
+          headers: { "accept-language": "fr" },
           cookies: { NEXT_LOCALE: "fr" },
         });
 
-        expect(localizePath(event, "default")).toEqual(expected);
+        expect(localizePath(event)).toEqual(expected);
       },
     );
 
@@ -436,6 +370,88 @@ describe("localizePathname", () => {
       NextConfig.basePath = undefined;
     }
   });
+
+  it("should ignore the visitor preferences", () => {
+    const event = createEvent({
+      url: "http://localhost/pricing",
+      headers: { "accept-language": "fr" },
+      cookies: { NEXT_LOCALE: "fr" },
+    });
+
+    expect(localizePathname(event, "/pricing")).toEqual("/en/pricing");
+  });
+});
+
+describe("getRequestLocale", () => {
+  const preferences = {
+    headers: { "accept-language": "fr" },
+    cookies: { NEXT_LOCALE: "fr" },
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("returns undefined without i18n", () => {
+    vi.spyOn(NextConfig, "i18n", "get").mockReturnValue(undefined);
+    const event = createEvent({ url: "http://localhost/fr/pricing" });
+
+    expect(getRequestLocale(event, event.rawPath)).toBeUndefined();
+  });
+
+  it.each([
+    ["/pricing", "/pricing", "en"],
+    ["/fr/pricing", "/fr/pricing", "fr"],
+    ["/FR/pricing", "/FR/pricing", "fr"],
+    ["/en/pricing", "/en/pricing", "en"],
+    // The locale of the path after rewrites, then of the requested path
+    ["/en/pricing", "/fr/offres", "fr"],
+    ["/pricing", "/fr/offres", "fr"],
+    ["/fr/pricing", "/offres", "fr"],
+  ])(
+    "ignores the visitor preferences for %s with %s after rewrites",
+    (path, rawPath, expected) => {
+      const event = createEvent({
+        url: `http://localhost${path}`,
+        ...preferences,
+      });
+
+      expect(getRequestLocale(event, rawPath)).toEqual(expected);
+    },
+  );
+
+  it.each([
+    ["/docs/fr/pricing", "fr"],
+    ["/docs/pricing", "en"],
+    ["/docs", "en"],
+  ])("handles the basePath for %s", (path, expected) => {
+    NextConfig.basePath = "/docs";
+    try {
+      const event = createEvent({
+        url: `http://localhost${path}`,
+        ...preferences,
+      });
+
+      expect(getRequestLocale(event, event.rawPath)).toEqual(expected);
+    } finally {
+      NextConfig.basePath = undefined;
+    }
+  });
+
+  it("uses the domain default locale", () => {
+    vi.spyOn(NextConfig, "i18n", "get").mockReturnValue({
+      defaultLocale: "en",
+      locales: ["en", "fr", "nl"],
+      domains: [{ domain: "mydomain.nl", defaultLocale: "nl" }],
+    });
+    const event = createEvent({
+      url: "https://mydomain.nl/pricing",
+      headers: { host: "mydomain.nl", "accept-language": "fr" },
+      cookies: { NEXT_LOCALE: "fr" },
+    });
+
+    expect(getRequestLocale(event, event.rawPath)).toEqual("nl");
+  });
 });
 
 describe("handleLocaleRedirect", () => {
@@ -467,6 +483,25 @@ describe("handleLocaleRedirect", () => {
 
     expect(handleLocaleRedirect(event)).toBe(false);
   });
+
+  it.each([
+    ["fr", "en"],
+    ["pt", "fr"],
+  ])(
+    "should redirect to fr with NEXT_LOCALE=%s and Accept-Language: %s",
+    (cookie, language) => {
+      const event = createEvent({
+        url: "http://localhost",
+        headers: { "accept-language": language },
+        cookies: { NEXT_LOCALE: cookie },
+      });
+
+      expect(handleLocaleRedirect(event)).toMatchObject({
+        statusCode: 307,
+        headers: { Location: "http://localhost/fr" },
+      });
+    },
+  );
 
   it("should redirect to the NEXT_LOCALE cookie locale with a malformed accept-language header", () => {
     const event = createEvent({
