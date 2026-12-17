@@ -5,9 +5,11 @@ import path from "node:path";
 
 import { createGenericHandler } from "../core/createGenericHandler.js";
 import {
+  FALLBACK_SHELL_REVALIDATION_PARAM,
   ISR_HEADER,
   NEXTJS_CACHE_HEADER,
   NEXT_POSTPONED_HEADER,
+  OPEN_NEXT_FALLBACK_REVALIDATED_HEADER,
   OPEN_NEXT_REVALIDATED_HEADER,
   PRERENDER_REVALIDATE_HEADER,
 } from "../utils/cacheHeaders.js";
@@ -43,16 +45,25 @@ const ALLOWED_STATUS_CODES = [200, 307, 308, 404];
  * only a success when OpenNext also set `x-opennext-revalidated: 1`, i.e. when the server accepted
  * the preview mode id and Next.js handled the request as an on-demand revalidation.
  *
+ * A fallback shell revalidation (a URL with `FALLBACK_SHELL_REVALIDATION_PARAM`) is only a
+ * success with `x-opennext-fallback-revalidated: 1`, set once the shell is stored. An older server
+ * ignores the param and revalidates the requested path instead, so the message is retried.
+ *
  * @param statusCode The HTTP status code of the response
  * @param headers The HTTP headers of the response
+ * @param url The revalidated URL
  * @return Whether the revalidation succeeded
  */
 export function isRevalidationSuccess(
   statusCode: number | undefined,
   headers: IncomingHttpHeaders,
+  url = "",
 ): boolean {
   if (!ALLOWED_STATUS_CODES.includes(statusCode ?? 0)) {
     return false;
+  }
+  if (isFallbackShellRevalidationUrl(url)) {
+    return headers[OPEN_NEXT_FALLBACK_REVALIDATED_HEADER] === "1";
   }
   const isPostponed =
     headers[NEXTJS_CACHE_HEADER] === undefined &&
@@ -66,6 +77,19 @@ export function isRevalidationSuccess(
   return (
     headers[NEXTJS_CACHE_HEADER] === "REVALIDATED" ||
     (isPostponed && isRevalidated)
+  );
+}
+
+/**
+ * Whether a queued URL is a fallback shell revalidation.
+ *
+ * @param url The queued URL, a path with an optional query
+ * @returns `true` when the URL has `FALLBACK_SHELL_REVALIDATION_PARAM=1`
+ */
+function isFallbackShellRevalidationUrl(url: string) {
+  const query = url.split("?")[1]?.split("#")[0];
+  return (
+    new URLSearchParams(query).get(FALLBACK_SHELL_REVALIDATION_PARAM) === "1"
   );
 }
 
@@ -102,7 +126,7 @@ const defaultHandler = async (event: RevalidateEvent) => {
               headers: res.headers,
               statusCode: res.statusCode,
             });
-            if (!isRevalidationSuccess(res.statusCode, res.headers)) {
+            if (!isRevalidationSuccess(res.statusCode, res.headers, url)) {
               failedRecords.push(record);
             }
             resolve(res);

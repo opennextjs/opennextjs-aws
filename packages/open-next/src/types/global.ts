@@ -85,6 +85,31 @@ interface OpenNextRequestContext {
    * read by `revalidateIfRequired` to queue the revalidation.
    */
   isStale?: boolean;
+  /**
+   * The cache key of the fallback shell read by the request (i.e. `/x/[id]`).
+   *
+   * Set by the cache adapter, used to deduplicate the queued revalidation of the shell.
+   */
+  fallbackShellKey?: string;
+  /**
+   * Whether Next.js served a stale fallback shell, stale by tag or by time.
+   *
+   * Set by `patchBackgroundRevalidation`, read by `revalidateIfRequired` to queue the revalidation
+   * of the shell.
+   */
+  isStaleFallbackShell?: boolean;
+  /**
+   * Whether the request is a queued revalidation of a fallback shell, see
+   * `FALLBACK_SHELL_REVALIDATION_PARAM`.
+   *
+   * The cache adapter then reports a miss for every page lookup, so that Next.js prerenders the
+   * shell, and only writes the shell.
+   */
+  isFallbackShellRevalidation?: boolean;
+  /**
+   * Whether the regenerated fallback shell was stored, during a fallback shell revalidation.
+   */
+  isFallbackShellStored?: boolean;
   waitUntil?: WaitUntil;
   /** We use this to deduplicate write of the tags*/
   writtenTags: Set<string>;

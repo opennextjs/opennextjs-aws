@@ -2,6 +2,7 @@ import { HtmlPages } from "@opennextjs/aws/adapters/config/index.js";
 import {
   handleNoFallbackError,
   openNextHandler,
+  takeFallbackShellRevalidationParam,
 } from "@opennextjs/aws/core/requestHandler.js";
 import routingHandler from "@opennextjs/aws/core/routingHandler.js";
 import type { RoutingResult } from "@opennextjs/aws/types/open-next.js";
@@ -624,4 +625,43 @@ describe("openNextHandler request context", () => {
       expect(context?.mergeHeadersPriority).toBe("middleware");
     },
   );
+});
+
+describe("takeFallbackShellRevalidationParam", () => {
+  const event = {
+    type: "core" as const,
+    method: "HEAD",
+    rawPath: "/x/a",
+    url: "https://example.com/x/a?lang=fr&_opennext_fallback=1",
+    headers: {},
+    query: { lang: "fr", _opennext_fallback: "1" },
+    cookies: {},
+    remoteAddress: "",
+  };
+
+  it("marks a verified ISR revalidation and removes the param", () => {
+    const { internalEvent, isFallbackShellRevalidation } =
+      takeFallbackShellRevalidationParam(event, true);
+
+    expect(isFallbackShellRevalidation).toBe(true);
+    expect(internalEvent.url).toBe("https://example.com/x/a?lang=fr");
+    expect(internalEvent.query).toEqual({ lang: "fr" });
+  });
+
+  it("removes the param from any other request without marking it", () => {
+    const { internalEvent, isFallbackShellRevalidation } =
+      takeFallbackShellRevalidationParam(event, false);
+
+    expect(isFallbackShellRevalidation).toBe(false);
+    expect(internalEvent.url).toBe("https://example.com/x/a?lang=fr");
+    expect(internalEvent.query).toEqual({ lang: "fr" });
+  });
+
+  it("leaves a request without the param unchanged", () => {
+    const plain = { ...event, url: "https://example.com/x/a", query: {} };
+    const result = takeFallbackShellRevalidationParam(plain, true);
+
+    expect(result.isFallbackShellRevalidation).toBe(false);
+    expect(result.internalEvent).toBe(plain);
+  });
 });

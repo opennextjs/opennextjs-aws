@@ -806,6 +806,41 @@ describe("addRevalidatedHeader", () => {
     addRevalidatedHeader(headers);
     expect(headers).toEqual({});
   });
+
+  it("reports a fallback shell revalidation once the shell is stored", () => {
+    globalThis.__openNextAls = {
+      getStore: () => ({
+        isISRRevalidation: true,
+        isFallbackShellRevalidation: true,
+        isFallbackShellStored: true,
+      }),
+    };
+    const headers = { "x-nextjs-postponed": "1" };
+    addRevalidatedHeader(headers);
+    expect(headers).toEqual({
+      "x-nextjs-postponed": "1",
+      "x-nextjs-cache": "REVALIDATED",
+      "x-opennext-fallback-revalidated": "1",
+      "x-opennext-revalidated": "1",
+    });
+  });
+
+  // Without any of these headers, every version of the revalidation function retries the message
+  it.each([false, undefined])(
+    "adds nothing to a fallback shell revalidation when the shell is stored: %s",
+    (isFallbackShellStored) => {
+      globalThis.__openNextAls = {
+        getStore: () => ({
+          isISRRevalidation: true,
+          isFallbackShellRevalidation: true,
+          isFallbackShellStored,
+        }),
+      };
+      const headers = { "x-nextjs-postponed": "1" };
+      addRevalidatedHeader(headers);
+      expect(headers).toEqual({ "x-nextjs-postponed": "1" });
+    },
+  );
 });
 
 describe("addOpenNextHeader", () => {
@@ -969,6 +1004,79 @@ describe("revalidateIfRequired", () => {
       expect(sendMock).not.toHaveBeenCalled();
     },
   );
+
+  it("should queue the requested path marked as a fallback shell revalidation for a stale shell", async () => {
+    sendMock.mockClear();
+    globalThis.__openNextAls.getStore.mockReturnValue({
+      lastModified: 1000,
+      isStaleFallbackShell: true,
+      fallbackShellKey: "/x/[id]",
+    });
+    // Next.js does not set x-nextjs-cache on a response with a postponed part
+    await revalidateIfRequired("localhost", "/x/a", {
+      "x-nextjs-postponed": "1",
+      etag: "etag-a",
+    });
+
+    expect(sendMock).toHaveBeenCalledWith({
+      MessageBody: {
+        host: "localhost",
+        url: "/x/a?_opennext_fallback=1",
+        eTag: "etag-a",
+        lastModified: 1000,
+      },
+      MessageDeduplicationId: crypto
+        .createHash("md5")
+        .update("/x/[id]-1000")
+        .digest("hex"),
+      MessageGroupId: expect.any(String),
+    });
+  });
+
+  it("should send one message for the paths served from the same stale shell", async () => {
+    sendMock.mockClear();
+    globalThis.__openNextAls.getStore.mockReturnValue({
+      lastModified: 1000,
+      isStaleFallbackShell: true,
+      fallbackShellKey: "/x/[id]",
+    });
+    await revalidateIfRequired("localhost", "/x/a", { etag: "etag-a" });
+    await revalidateIfRequired("localhost", "/x/b", { etag: "etag-b" });
+
+    const [[first], [second]] = sendMock.mock.calls;
+    expect(first.MessageDeduplicationId).toBe(second.MessageDeduplicationId);
+    expect(first.MessageGroupId).toBe(second.MessageGroupId);
+  });
+
+  it("should keep the query of a rewritten fallback shell path", async () => {
+    sendMock.mockClear();
+    globalThis.__openNextAls.getStore.mockReturnValue({
+      isStaleFallbackShell: true,
+      fallbackShellKey: "/x/[id]",
+    });
+    const req = {
+      [Symbol.for("NextInternalRequestMeta")]: {
+        _nextDidRewrite: true,
+        _nextRewroteUrl: "/x/a?lang=fr",
+      },
+    };
+    await revalidateIfRequired("localhost", "/a", {}, req as any);
+
+    expect(sendMock.mock.calls[0][0].MessageBody.url).toBe(
+      "/x/a?lang=fr&_opennext_fallback=1",
+    );
+  });
+
+  it("should not queue a stale fallback shell while handling a revalidation", async () => {
+    sendMock.mockClear();
+    globalThis.__openNextAls.getStore.mockReturnValue({
+      isISRRevalidation: true,
+      isStaleFallbackShell: true,
+    });
+    await revalidateIfRequired("localhost", "/x/a", {});
+
+    expect(sendMock).not.toHaveBeenCalled();
+  });
 
   it("should not throw when send fails", async () => {
     const headers: Record<string, string> = {

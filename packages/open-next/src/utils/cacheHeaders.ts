@@ -33,6 +33,26 @@ export const OPEN_NEXT_CACHE_HEADER = "x-opennext-cache";
 export const OPEN_NEXT_REVALIDATED_HEADER = "x-opennext-revalidated";
 
 /**
+ * The query param that marks a queued revalidation of a fallback shell.
+ *
+ * A path outside `generateStaticParams` is served from the fallback shell of its route (a cache key
+ * such as `/x/[id]`, not a URL). The queue revalidates the shell through a path it served, marked
+ * with this param. It is only honored on a verified ISR revalidation request.
+ */
+export const FALLBACK_SHELL_REVALIDATION_PARAM = "_opennext_fallback";
+
+/**
+ * The name of the header OpenNext sets on the response to a fallback shell revalidation once the
+ * regenerated shell is stored.
+ *
+ * An older server ignores `FALLBACK_SHELL_REVALIDATION_PARAM` and revalidates the requested path
+ * instead, so the revalidation function requires this header for a fallback shell: the message
+ * fails and is retried until a server that regenerates the shell handles it.
+ */
+export const OPEN_NEXT_FALLBACK_REVALIDATED_HEADER =
+  "x-opennext-fallback-revalidated";
+
+/**
  * The name of the header Next.js uses to store the tags of a cache entry.
  *
  * Note that `types/cache.ts` repeats the literal, on purpose: it is a types only
