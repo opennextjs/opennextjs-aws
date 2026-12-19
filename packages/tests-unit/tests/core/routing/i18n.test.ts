@@ -16,6 +16,7 @@ vi.mock("@opennextjs/aws/adapters/config/index.js", () => {
         defaultLocale: "en",
         locales: ["en", "fr"],
       },
+      basePath: undefined,
       trailingSlash: undefined,
     },
   };
@@ -582,6 +583,88 @@ describe("handleLocaleRedirect", () => {
     });
 
     trailingSlashSpy.mockRestore();
+  });
+
+  describe("using basePath", () => {
+    beforeEach(() => {
+      vi.spyOn(NextConfig, "basePath", "get").mockReturnValue("/base");
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      ["/base", false, "/base/fr"],
+      ["/base/", false, "/base/fr"],
+      ["/base?foo=bar", false, "/base/fr?foo=bar"],
+      ["/base/", true, "/base/fr/"],
+      ["/base/?foo=bar", true, "/base/fr/?foo=bar"],
+      ["/", false, "/base/fr"],
+    ])(
+      "should redirect %s to the preferred locale with trailingSlash: %s",
+      (path, trailingSlash, location) => {
+        vi.spyOn(NextConfig, "trailingSlash", "get").mockReturnValue(
+          trailingSlash,
+        );
+
+        for (const preference of [
+          { headers: { "accept-language": "fr" } },
+          { cookies: { NEXT_LOCALE: "fr" } },
+        ]) {
+          const event = createEvent({
+            url: `http://localhost${path}`,
+            ...preference,
+          });
+
+          expect(handleLocaleRedirect(event)).toMatchObject({
+            statusCode: 307,
+            headers: { Location: `http://localhost${location}` },
+          });
+        }
+      },
+    );
+
+    it.each(["/base/en", "/base/foo", "/basement"])(
+      "should not redirect %s",
+      (path) => {
+        const event = createEvent({
+          url: `http://localhost${path}`,
+          headers: { "accept-language": "fr" },
+        });
+
+        expect(handleLocaleRedirect(event)).toBe(false);
+      },
+    );
+
+    it("should not redirect when the default locale is preferred", () => {
+      const event = createEvent({
+        url: "http://localhost/base",
+        headers: { "accept-language": "en" },
+      });
+
+      expect(handleLocaleRedirect(event)).toBe(false);
+    });
+
+    it("should redirect to the preferred domain without the basePath", () => {
+      vi.spyOn(NextConfig, "i18n", "get").mockReturnValue({
+        defaultLocale: "en",
+        locales: ["en", "fr"],
+        domains: [
+          { domain: "example.com", defaultLocale: "en" },
+          { domain: "example.fr", defaultLocale: "fr" },
+        ],
+      });
+      const event = createEvent({
+        url: "https://example.com/base",
+        headers: { host: "example.com", "accept-language": "fr" },
+      });
+
+      expect(handleLocaleRedirect(event)).toMatchObject({
+        statusCode: 307,
+        headers: { Location: "https://example.fr/" },
+      });
+    });
   });
 
   describe("using domain", () => {
