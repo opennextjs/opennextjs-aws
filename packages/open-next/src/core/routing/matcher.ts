@@ -624,14 +624,16 @@ function handleTrailingSlashRedirect(
     !event.rawPath.endsWith("/") &&
     !isFilePath(event.rawPath)
   ) {
-    const headersLocation = event.url.split("?");
+    // Split on the first `?` only: the query can contain a `?`
+    const queryIndex = event.url.indexOf("?");
+    const pathname =
+      queryIndex === -1 ? event.url : event.url.slice(0, queryIndex);
+    const search = queryIndex === -1 ? "" : event.url.slice(queryIndex + 1);
     return {
       type: event.type,
       statusCode: 308,
       headers: {
-        Location: `${headersLocation[0]}/${
-          headersLocation[1] ? `?${headersLocation[1]}` : ""
-        }`,
+        Location: `${pathname}/${search ? `?${search}` : ""}`,
       },
       body: emptyBody,
       isBase64Encoded: false,
