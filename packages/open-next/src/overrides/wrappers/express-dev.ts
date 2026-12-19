@@ -16,7 +16,11 @@ const wrapper: WrapperHandler = async (handler, converter) => {
   const basePath = NextConfig.basePath ?? "";
   app.use(
     basePath,
-    express.static(path.join(getMonorepoRelativePath(), "assets")),
+    express.static(path.join(getMonorepoRelativePath(), "assets"), {
+      // By default, a directory is redirected to its path with a trailing slash, which the
+      // handler might redirect back (i.e. the basePath, or a page named as a `public` folder).
+      redirect: false,
+    }),
   );
 
   const imageHandlerPath = path.join(
