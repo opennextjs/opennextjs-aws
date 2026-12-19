@@ -221,7 +221,7 @@ export function localizePathname(
 }
 
 /**
- * Redirects a request for `/` to the locale preferred by the visitor.
+ * Redirects a request for `/`, or for the basePath, to the locale preferred by the visitor.
  *
  * The preferred locale comes from the domain, the `NEXT_LOCALE` cookie or the `Accept-Language` header,
  * a malformed header being ignored. Domain locale redirects rely on the host to be present and correct.
@@ -236,7 +236,7 @@ export function handleLocaleRedirect(
   if (
     !i18n ||
     i18n.localeDetection === false ||
-    internalEvent.rawPath !== "/"
+    removeBasePath(internalEvent.rawPath) !== "/"
   ) {
     return false;
   }
