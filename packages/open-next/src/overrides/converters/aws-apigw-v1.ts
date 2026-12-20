@@ -1,4 +1,5 @@
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
+import { parseSetCookieHeader } from "http/util";
 import type { InternalEvent, InternalResult } from "types/open-next";
 import type { Converter } from "types/overrides";
 import { fromReadableStream } from "utils/stream";
@@ -102,6 +103,15 @@ async function convertToApiGatewayProxyResult(
   const headers: Record<string, string> = {};
   const multiValueHeaders: Record<string, string[]> = {};
   Object.entries(result.headers).forEach(([key, value]) => {
+    // The cookies of a response can be joined with "," in a single string (see `convertRes`),
+    // they have to be sent as separate `Set-Cookie` headers.
+    if (key.toLowerCase() === "set-cookie" && typeof value === "string") {
+      const cookies = parseSetCookieHeader(value);
+      if (cookies.length > 0) {
+        multiValueHeaders[key] = cookies;
+      }
+      return;
+    }
     if (Array.isArray(value)) {
       multiValueHeaders[key] = value;
     } else {
