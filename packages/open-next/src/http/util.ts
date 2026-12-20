@@ -110,14 +110,21 @@ export function convertEdgeResponseHeaders(
 export function getQueryFromIterator(it: Iterable<[string, string]>) {
   const query: Record<string, string | string[]> = {};
   for (const [key, value] of it) {
-    if (key in query) {
+    // `Object.hasOwn` and not `in`: a name such as `toString` or `constructor` is not a duplicate.
+    if (Object.hasOwn(query, key)) {
       if (Array.isArray(query[key])) {
         query[key].push(value);
       } else {
         query[key] = [query[key], value];
       }
     } else {
-      query[key] = value;
+      // `defineProperty` and not an assignment: `__proto__` must be an own property.
+      Object.defineProperty(query, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
   }
   return query;
