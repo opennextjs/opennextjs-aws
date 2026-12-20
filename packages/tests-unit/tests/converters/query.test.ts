@@ -52,6 +52,45 @@ describe("query encoding", () => {
     expect(convertToQueryString(result.query)).toBe(`?${rawQuery}`);
   });
 
+  it.each([
+    [
+      "Node",
+      async (qs: string) =>
+        nodeConverter.convertFrom(
+          new IncomingMessage({
+            url: `/?${qs}`,
+            method: "GET",
+            headers: { "content-length": "0" },
+          }),
+        ),
+    ],
+    [
+      "Edge",
+      async (qs: string) =>
+        edgeConverter.convertFrom(new Request(`https://example.com/?${qs}`)),
+    ],
+  ])(
+    "keeps query names that are also Object.prototype members (%s)",
+    async (_name, convert) => {
+      const qs = "toString=1&constructor=a&constructor=b&valueOf=2&__proto__=3";
+      const result = await convert(qs);
+
+      expect(
+        Object.entries(result.query).filter(([name]) => name !== "__proto__"),
+      ).toEqual(
+        Object.entries({
+          toString: "1",
+          constructor: ["a", "b"],
+          valueOf: "2",
+        }),
+      );
+      expect(
+        Object.getOwnPropertyDescriptor(result.query, "__proto__")?.value,
+      ).toBe("3");
+      expect(convertToQueryString(result.query)).toBe(`?${qs}`);
+    },
+  );
+
   it("round-trips decoded API Gateway v1 query values", async () => {
     const event: APIGatewayProxyEvent = {
       body: null,
