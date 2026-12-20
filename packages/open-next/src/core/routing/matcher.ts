@@ -311,6 +311,8 @@ function compileQueryString(queryString: string, params: object): string {
  *
  * Header names are lowercased. As Next.js applies them with the case-insensitive `res.setHeader()`, the last matching
  * route wins when several set the same header, whatever its case.
+ * `Set-Cookie` is the exception: as in Next.js, each one is kept, in order.
+ * See https://github.com/vercel/next.js/blob/975316f/packages/next/src/server/lib/router-utils/resolve-routes.ts#L900-L907
  *
  * @param event The request used to match configured headers
  * @param configHeaders The configured header routes
@@ -320,7 +322,7 @@ function compileQueryString(queryString: string, params: object): string {
 export function getNextConfigHeaders(
   event: InternalEvent,
   configHeaders?: Header[] | undefined,
-): Record<string, string | undefined> {
+): Record<string, string | string[] | undefined> {
   if (!configHeaders) {
     return {};
   }
@@ -328,7 +330,15 @@ export function getNextConfigHeaders(
   const matcher = routeHasMatcher(event.headers, event.cookies, event.query);
   const computeHas = computeParamHas(event.headers, event.cookies, event.query);
 
-  const requestHeaders: Record<string, string> = {};
+  const requestHeaders: Record<string, string | string[]> = {};
+  const setHeader = (name: string, value: string) => {
+    const key = name.toLowerCase();
+    const current = requestHeaders[key];
+    requestHeaders[key] =
+      key === "set-cookie"
+        ? [...(Array.isArray(current) ? current : []), value]
+        : value;
+  };
   const localizedRawPath = localizePath(event);
 
   for (const {
@@ -358,10 +368,10 @@ export function getNextConfigHeaders(
         try {
           const key = hasParams ? compileNonPath(h.key, params) : h.key;
           const value = hasParams ? compileNonPath(h.value, params) : h.value;
-          requestHeaders[key.toLowerCase()] = value;
+          setHeader(key, value);
         } catch {
           debug(`Error matching header ${h.key} with value ${h.value}`);
-          requestHeaders[h.key.toLowerCase()] = h.value;
+          setHeader(h.key, h.value);
         }
       });
     }

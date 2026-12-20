@@ -239,6 +239,34 @@ describe("getNextConfigHeaders", () => {
     expect(result).toEqual({ "x-foo": "second", "x-bar": "second" });
   });
 
+  it("should keep every `Set-Cookie` header of the matching routes, in order", () => {
+    const event = createEvent({
+      url: "https://on/",
+    });
+
+    const result = getNextConfigHeaders(event, [
+      {
+        source: "/",
+        regex: "^/$",
+        headers: [
+          { key: "Set-Cookie", value: "first=1; Path=/" },
+          { key: "X-Foo", value: "bar" },
+          { key: "set-cookie", value: "second=2; Path=/" },
+        ],
+      },
+      {
+        source: "/:path*",
+        regex: "^(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?(?:/)?$",
+        headers: [{ key: "SET-COOKIE", value: "third=3; Path=/" }],
+      },
+    ]);
+
+    expect(result).toEqual({
+      "set-cookie": ["first=1; Path=/", "second=2; Path=/", "third=3; Path=/"],
+      "x-foo": "bar",
+    });
+  });
+
   it("should return empty request headers for matching / route with empty headers", () => {
     const event = createEvent({
       url: "https://on/",
