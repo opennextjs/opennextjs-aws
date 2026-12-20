@@ -663,6 +663,21 @@ describe("handleRedirects", () => {
       );
     });
 
+    it("should keep a query with a question mark when adding the trailing slash", () => {
+      NextConfig.trailingSlash = true;
+      NextConfig.skipTrailingSlashRedirect = false;
+      const event = createEvent({
+        url: "https://on/api/admin?next=/a?b=1&c=2",
+      });
+
+      const result = handleRedirects(event, []);
+
+      expect(result?.statusCode).toEqual(308);
+      expect(result?.headers.Location).toEqual(
+        "https://on/api/admin/?next=/a?b=1&c=2",
+      );
+    });
+
     it("should add the trailing slash with trailingSlash: true like Next.js", () => {
       NextConfig.trailingSlash = true;
       NextConfig.skipTrailingSlashRedirect = false;
