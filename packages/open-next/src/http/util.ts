@@ -50,6 +50,37 @@ export const convertHeader = (header: http.OutgoingHttpHeader) => {
 };
 
 /**
+ * Merges the values of several `Vary` headers.
+ *
+ * `Vary` is a list, a value set by the handler must not drop the one of the middleware or of `next.config`
+ * (Next.js appends its own `Vary` values to the existing ones).
+ * The values are deduplicated case-insensitively and `*` takes over.
+ *
+ * @param values The `Vary` values, the first ones come first
+ * @returns The merged value, `undefined` when there is no value
+ */
+export function mergeVaryHeaders(
+  ...values: (string | number | string[] | undefined)[]
+): string | undefined {
+  const fields = new Map<string, string>();
+  for (const value of values) {
+    if (value === undefined) {
+      continue;
+    }
+    for (const field of String(value).split(",")) {
+      const name = field.trim();
+      if (name === "*") {
+        return "*";
+      }
+      if (name && !fields.has(name.toLowerCase())) {
+        fields.set(name.toLowerCase(), name);
+      }
+    }
+  }
+  return fields.size > 0 ? [...fields.values()].join(", ") : undefined;
+}
+
+/**
  * Parses a (comma-separated) list of Set-Cookie headers
  *
  * @param cookies A comma-separated list of Set-Cookie headers or a list of Set-Cookie headers

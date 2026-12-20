@@ -1,6 +1,7 @@
 import type http from "node:http";
 
 import {
+  mergeVaryHeaders,
   parseHeaders,
   parseSetCookieHeader,
 } from "@opennextjs/aws/http/util.js";
@@ -80,5 +81,26 @@ describe("parseHeaders", () => {
       "x-multiple-values": "value1,value2",
       "x-opennext": "is-so-cool",
     });
+  });
+});
+
+describe("mergeVaryHeaders", () => {
+  it("merges the values in order and removes the duplicates", () => {
+    expect(mergeVaryHeaders("Origin", "RSC, origin, Accept-Language")).toBe(
+      "Origin, RSC, Accept-Language",
+    );
+  });
+  it("returns `*` when a value contains it", () => {
+    expect(mergeVaryHeaders("Origin", "RSC, *")).toBe("*");
+    expect(mergeVaryHeaders("*", "Origin")).toBe("*");
+  });
+  it("accepts string arrays", () => {
+    expect(mergeVaryHeaders(["Origin", "RSC"], "RSC, Accept")).toBe(
+      "Origin, RSC, Accept",
+    );
+  });
+  it("returns undefined when there is no value", () => {
+    expect(mergeVaryHeaders()).toBeUndefined();
+    expect(mergeVaryHeaders(undefined, "", " , ")).toBeUndefined();
   });
 });

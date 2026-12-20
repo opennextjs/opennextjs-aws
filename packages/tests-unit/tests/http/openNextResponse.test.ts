@@ -428,6 +428,49 @@ describe("OpenNextNodeResponse initial headers", () => {
     ]);
   });
 
+  // Next.js sets the `next.config` and middleware headers on the response before rendering,
+  // then appends the `RSC` variants to its `Vary` header.
+  it.each([
+    [undefined],
+    [{ mergeHeadersPriority: "middleware" as const }],
+    [{ mergeHeadersPriority: "handler" as const }],
+  ])("append the handler Vary to the initial Vary (context: %o)", (context) => {
+    const { res, preludes } = setupInitial(context, { vary: "Origin" });
+
+    res.appendHeader("vary", "RSC, Next-Router-State-Tree");
+    res.end();
+
+    expect(preludes[0].headers.vary).toBe(
+      "Origin, RSC, Next-Router-State-Tree",
+    );
+  });
+
+  it("do not repeat a Vary value of the handler", () => {
+    const { res, preludes } = setupInitial(undefined, {
+      vary: "origin, Accept-Encoding",
+    });
+
+    res.setHeader("vary", "RSC, Origin");
+    res.end();
+
+    expect(preludes[0].headers.vary).toBe("origin, Accept-Encoding, RSC");
+  });
+
+  it.each([
+    ["Origin", "*"],
+    ["*", "RSC, Next-Router-State-Tree"],
+  ])(
+    "a Vary * wins over the other values (initial: %s, handler: %s)",
+    (initial, handler) => {
+      const { res, preludes } = setupInitial(undefined, { vary: initial });
+
+      res.setHeader("vary", handler);
+      res.end();
+
+      expect(preludes[0].headers.vary).toBe("*");
+    },
+  );
+
   it.each([
     [undefined, CONFIG_CACHE_CONTROL],
     [{ mergeHeadersPriority: "handler" as const }, "public, max-age=60"],
