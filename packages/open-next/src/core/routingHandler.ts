@@ -5,7 +5,7 @@ import {
   PrerenderManifest,
   RoutesManifest,
 } from "config/index";
-import { parseSetCookieHeader } from "http/util";
+import { mergeVaryHeaders, parseSetCookieHeader } from "http/util";
 import type { RewriteDefinition } from "types/next-types";
 import type {
   InternalEvent,
@@ -108,6 +108,7 @@ function applyResponseHeaders(
   const headers = eventOrResult.headers;
   const handlerPriority = isResult && mergeHeadersPriority === "handler";
   const handlerKeys = new Set(handlerPriority ? Object.keys(headers) : []);
+  const resultVary = isResult ? headers.vary : undefined;
   const addHeaders = (source: RoutingResponseHeaders, keyPrefix: string) => {
     for (const [key, value] of Object.entries(source)) {
       if (
@@ -123,6 +124,11 @@ function applyResponseHeaders(
   addHeaders(middlewareHeaders, isResult ? "" : MIDDLEWARE_HEADER_PREFIX);
   addHeaders(nextConfigHeaders, isResult ? "" : NEXT_CONFIG_HEADER_PREFIX);
   if (isResult) {
+    // `Vary` is a list, the cached values must not be dropped by the routing ones (or the other way around)
+    const routingVary = nextConfigHeaders.vary || middlewareHeaders.vary;
+    if (resultVary !== undefined && routingVary) {
+      headers.vary = mergeVaryHeaders(routingVary, resultVary) ?? resultVary;
+    }
     // As for the other headers, the `next.config` cookies replace the middleware ones
     // (with `middlewareHeadersOverrideNextConfigHeaders`, `nextConfigHeaders` has no cookies when the middleware has).
     const routingCookies = parseSetCookieHeader(

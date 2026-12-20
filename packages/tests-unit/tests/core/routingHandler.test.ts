@@ -740,6 +740,50 @@ describe("routingHandler", () => {
       },
     );
 
+    it.each(["middleware", "handler"] as const)(
+      "adds the routing Vary to the cached Vary on cache-interception hits (priority: %s)",
+      async (priority) => {
+        vi.stubGlobal("openNextConfig", {
+          dangerous: {
+            enableCacheInterception: true,
+            headersAndCookiesPriority: () => priority,
+          },
+        });
+        configHeaders[0].headers.push({ key: "Vary", value: "Origin" });
+        cacheInterceptor.mockResolvedValue({
+          type: "core",
+          statusCode: 200,
+          headers: { vary: "RSC, Next-Router-State-Tree" },
+          body: new ReadableStream(),
+          isBase64Encoded: false,
+        });
+        const result = (await routingHandler(
+          createEvent("/catalog/new/alpha/a"),
+          {},
+        )) as InternalResult;
+        expect(result.headers.vary).toBe("Origin, RSC, Next-Router-State-Tree");
+      },
+    );
+
+    it("keeps Vary * when the cached Vary is *", async () => {
+      vi.stubGlobal("openNextConfig", {
+        dangerous: { enableCacheInterception: true },
+      });
+      configHeaders[0].headers.push({ key: "Vary", value: "Origin" });
+      cacheInterceptor.mockResolvedValue({
+        type: "core",
+        statusCode: 200,
+        headers: { vary: "*" },
+        body: new ReadableStream(),
+        isBase64Encoded: false,
+      });
+      const result = (await routingHandler(
+        createEvent("/catalog/new/alpha/a"),
+        {},
+      )) as InternalResult;
+      expect(result.headers.vary).toBe("*");
+    });
+
     it("strips next.config response headers sent by the client", async () => {
       configHeaders.length = 0;
       const event = createEvent("/catalog/new/alpha/a");

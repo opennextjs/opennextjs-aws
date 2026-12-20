@@ -17,9 +17,10 @@ import {
   fixCacheControlForError,
   resolveCacheControl,
 } from "../utils/cacheHeaders";
-import { parseHeaders, parseSetCookieHeader } from "./util";
+import { mergeVaryHeaders, parseHeaders, parseSetCookieHeader } from "./util";
 
 const SET_COOKIE_HEADER = "set-cookie";
+const VARY_HEADER = "vary";
 const CANNOT_BE_USED = "This cannot be used in OpenNext";
 
 // We only need to implement the methods that are used by next.js
@@ -204,6 +205,8 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
     if (this.initialHeaders) {
       const handlerCacheControl = this.headers[CACHE_CONTROL_HEADER];
       const initialCacheControl = this.initialHeaders[CACHE_CONTROL_HEADER];
+      const handlerVary = this.headers[VARY_HEADER];
+      const initialVary = this.initialHeaders[VARY_HEADER];
       this.headers =
         mergeHeadersPriority === "middleware"
           ? {
@@ -225,6 +228,11 @@ export class OpenNextNodeResponse extends Transform implements ServerResponse {
           handlerCacheControl,
           initialCacheControl,
         );
+      }
+      // `Vary` is a list: the values of the handler (i.e. the `RSC` ones) are added to the initial ones
+      if (handlerVary !== undefined && initialVary !== undefined) {
+        this.headers[VARY_HEADER] =
+          mergeVaryHeaders(initialVary, handlerVary) ?? handlerVary;
       }
       const initialCookies = parseSetCookieHeader(
         this.initialHeaders[SET_COOKIE_HEADER]?.toString(),
