@@ -692,6 +692,40 @@ describe("routingHandler", () => {
       expect(headers[`${MIDDLEWARE_PREFIX}x-config-only`]).toBeUndefined();
     });
 
+    it("keeps every `Set-Cookie` of the `next.config` headers on the event", async () => {
+      configHeaders.length = 0;
+      configHeaders.push(
+        {
+          source: "/(.*)",
+          regex: "^/.*$",
+          headers: [
+            { key: "Set-Cookie", value: "first=1; Path=/" },
+            { key: "Set-Cookie", value: "second=2; Path=/" },
+          ],
+        },
+        {
+          source: "/catalog/:path*",
+          regex: "^/catalog(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?(?:/)?$",
+          headers: [{ key: "Set-Cookie", value: "third=3; Path=/" }],
+        },
+      );
+
+      const result = (await routingHandler(
+        createEvent("/catalog/new/alpha/a"),
+        {},
+      )) as RoutingResult;
+
+      const { headers } = result.internalEvent;
+      expect(headers[`${CONFIG_PREFIX}set-cookie`]).toBe(
+        "first=1; Path=/,second=2; Path=/,third=3; Path=/",
+      );
+      const { requestHeaders, responseHeaders } = splitRoutingHeaders(headers);
+      expect(requestHeaders["set-cookie"]).toBeUndefined();
+      expect(responseHeaders["set-cookie"]).toBe(
+        "first=1; Path=/,second=2; Path=/,third=3; Path=/",
+      );
+    });
+
     it("drops the next.config value of a shared header with middlewareHeadersOverrideNextConfigHeaders", async () => {
       vi.stubGlobal("openNextConfig", {
         dangerous: { middlewareHeadersOverrideNextConfigHeaders: true },
@@ -869,6 +903,48 @@ describe("routingHandler", () => {
         expect(result.headers["set-cookie"]).toEqual(expectedCookies);
       },
     );
+
+    it("keeps every `Set-Cookie` of the `next.config` headers on cache-interception hits", async () => {
+      vi.stubGlobal("openNextConfig", {
+        dangerous: { enableCacheInterception: true },
+      });
+      configHeaders.push(
+        {
+          source: "/(.*)",
+          regex: "^/.*$",
+          headers: [
+            { key: "Set-Cookie", value: "first=1; Path=/" },
+            { key: "Set-Cookie", value: "second=2; Path=/" },
+          ],
+        },
+        {
+          source: "/catalog/:path*",
+          regex: "^/catalog(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?(?:/)?$",
+          headers: [{ key: "Set-Cookie", value: "third=3; Path=/" }],
+        },
+      );
+      handleMiddleware.mockImplementation(
+        async (event: InternalEvent) => event,
+      );
+      cacheInterceptor.mockImplementation(async () => ({
+        type: "core",
+        statusCode: 200,
+        headers: {},
+        body: new ReadableStream(),
+        isBase64Encoded: false,
+      }));
+
+      const result = (await routingHandler(
+        createEvent("/catalog/new/alpha/a"),
+        {},
+      )) as InternalResult;
+
+      expect(result.headers["set-cookie"]).toEqual([
+        "first=1; Path=/",
+        "second=2; Path=/",
+        "third=3; Path=/",
+      ]);
+    });
 
     it("passes the request headers with the middleware response headers to headersAndCookiesPriority on cache-interception hits", async () => {
       const headersAndCookiesPriority = vi.fn((event: InternalEvent) =>
