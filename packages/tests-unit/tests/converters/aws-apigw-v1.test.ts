@@ -55,6 +55,28 @@ describe("convertTo", () => {
         multi: ["test1", "test2"],
       });
     });
+
+    it("Should send every Set-Cookie of a comma-joined value as a separate header", async () => {
+      // The server joins the cookies of a response with ","
+      // (see `convertRes`), the external rewrite proxy does the same.
+      const response = (await converter.convertTo({
+        body: Readable.toWeb(Readable.from(Buffer.from(""))),
+        headers: {
+          "set-cookie":
+            "first=1; Path=/; Expires=Sun, 14 Apr 2024 22:19:07 GMT; HttpOnly, second=2; Path=/; Secure",
+        },
+        isBase64Encoded: false,
+        statusCode: 200,
+      })) as APIGatewayProxyResult;
+
+      expect(response.headers).toStrictEqual({});
+      expect(response.multiValueHeaders).toStrictEqual({
+        "set-cookie": [
+          "first=1; Path=/; Expires=Sun, 14 Apr 2024 22:19:07 GMT; HttpOnly",
+          "second=2; Path=/; Secure",
+        ],
+      });
+    });
   });
 });
 
