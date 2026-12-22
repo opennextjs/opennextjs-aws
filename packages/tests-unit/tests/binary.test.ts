@@ -25,9 +25,11 @@ describe("isBinaryContentType", () => {
     },
     // Fonts
     { type: "font/otf", binary: true },
+    { type: "font/ttf", binary: true },
     { type: "font/woff", binary: true },
     { type: "font/woff2", binary: true },
     // Images
+    { type: "image/avif", binary: true },
     { type: "image/bmp", binary: true },
     { type: "image/gif", binary: true },
     { type: "image/jpeg", binary: true },
@@ -35,26 +37,31 @@ describe("isBinaryContentType", () => {
     { type: "image/tiff", binary: true },
     { type: "image/vnd.microsoft.icon", binary: true },
     { type: "image/webp", binary: true },
+    { type: "image/x-icon", binary: true },
     // Audio
     { type: "audio/3gpp", binary: true },
     { type: "audio/aac", binary: true },
     { type: "audio/basic", binary: true },
     { type: "audio/flac", binary: true },
+    { type: "audio/mp4", binary: true },
     { type: "audio/mpeg", binary: true },
     { type: "audio/ogg", binary: true },
-    { type: "audio/wavaudio/webm", binary: true },
+    { type: "audio/wav", binary: true },
+    { type: "audio/webm", binary: true },
     { type: "audio/x-aiff", binary: true },
     { type: "audio/x-midi", binary: true },
     { type: "audio/x-wav", binary: true },
     // Video
     { type: "video/3gpp", binary: true },
     { type: "video/mp2t", binary: true },
+    { type: "video/mp4", binary: true },
     { type: "video/mpeg", binary: true },
     { type: "video/ogg", binary: true },
     { type: "video/quicktime", binary: true },
     { type: "video/webm", binary: true },
     { type: "video/x-msvideo", binary: true },
     // Archives
+    { type: "application/gzip", binary: true },
     { type: "application/java-archive", binary: true },
     { type: "application/vnd.apple.installer+xml", binary: true },
     { type: "application/x-7z-compressed", binary: true },
@@ -67,6 +74,8 @@ describe("isBinaryContentType", () => {
     { type: "application/x-tar", binary: true },
     { type: "application/x-zip", binary: true },
     { type: "application/zip", binary: true },
+    // WebAssembly
+    { type: "application/wasm", binary: true },
     // False
 
     { type: "text/plain", binary: false },

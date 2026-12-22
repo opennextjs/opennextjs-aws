@@ -13,9 +13,11 @@ const commonBinaryMimeTypes = new Set([
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   // Fonts
   "font/otf",
+  "font/ttf",
   "font/woff",
   "font/woff2",
   // Images
+  "image/avif",
   "image/bmp",
   "image/gif",
   "image/jpeg",
@@ -23,26 +25,31 @@ const commonBinaryMimeTypes = new Set([
   "image/tiff",
   "image/vnd.microsoft.icon",
   "image/webp",
+  "image/x-icon",
   // Audio
   "audio/3gpp",
   "audio/aac",
   "audio/basic",
   "audio/flac",
+  "audio/mp4",
   "audio/mpeg",
   "audio/ogg",
-  "audio/wavaudio/webm",
+  "audio/wav",
+  "audio/webm",
   "audio/x-aiff",
   "audio/x-midi",
   "audio/x-wav",
   // Video
   "video/3gpp",
   "video/mp2t",
+  "video/mp4",
   "video/mpeg",
   "video/ogg",
   "video/quicktime",
   "video/webm",
   "video/x-msvideo",
   // Archives
+  "application/gzip",
   "application/java-archive",
   "application/vnd.apple.installer+xml",
   "application/x-7z-compressed",
@@ -57,6 +64,8 @@ const commonBinaryMimeTypes = new Set([
   "application/zip",
   // Serialized data
   "application/x-protobuf",
+  // WebAssembly
+  "application/wasm",
 ]);
 
 export function isBinaryContentType(contentType?: string | null) {
