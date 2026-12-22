@@ -187,7 +187,8 @@ export default {
    */
   async expireTags(...tags: string[]) {
     if (globalThis.tagCache.mode === "nextMode") {
-      return writeTags(tags);
+      const now = Date.now();
+      return writeTags(tags.map((tag) => ({ tag, expire: now })));
     }
     const tagCache = globalThis.tagCache;
     const revalidatedAt = Date.now();

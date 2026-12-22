@@ -86,7 +86,7 @@ interface OpenNextRequestContext {
    */
   isStale?: boolean;
   waitUntil?: WaitUntil;
-  /** We use this to deduplicate write of the tags*/
+  /** Keys of the tag writes already done by the request, used to not repeat them (see `writeTags`) */
   writtenTags: Set<string>;
   /** Per-request in-memory cache. Overrides can use this to store data scoped to the current request. */
   requestCache: RequestCache;
