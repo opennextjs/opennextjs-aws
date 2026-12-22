@@ -744,7 +744,10 @@ describe("Composable cache handler", () => {
 
       await ComposableCache.expireTags("tag1", "tag2");
 
-      expect(tagCache.writeTags).toHaveBeenCalledWith(["tag1", "tag2"]);
+      expect(tagCache.writeTags).toHaveBeenCalledWith([
+        { tag: "tag1", expire: expect.any(Number) },
+        { tag: "tag2", expire: expect.any(Number) },
+      ]);
     });
 
     it("should find paths and write tag mappings in original mode", async () => {

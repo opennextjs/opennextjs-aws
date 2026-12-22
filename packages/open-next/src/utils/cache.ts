@@ -163,21 +163,31 @@ export function getTagsFromValue(value?: CacheValue<"cache">) {
   }
 }
 
+/**
+ * Computes the key used to deduplicate the tag writes of a request.
+ *
+ * The timestamps are part of the key: Next.js calls every cache handler with the same tags, which
+ * should be written once, but a tag can also be revalidated again later in the same request
+ * (i.e. in `after()`). That write must not be skipped, entries cached in between would stay fresh.
+ *
+ * @param tag The tag to write
+ * @returns The deduplication key
+ */
 function getTagKey(
   tag: string | OriginalTagCacheWriteInput | NextModeTagCacheWriteInput,
 ): string {
   if (typeof tag === "string") {
     return tag;
   }
-  // For OriginalTagCacheWriteInput, include path in the key
-  if ("path" in tag) {
-    return JSON.stringify({
-      tag: tag.tag,
-      path: tag.path,
-    });
-  }
-  // For NextModeTagCacheWriteInput, just use the tag
-  return tag.tag;
+  return JSON.stringify({
+    tag: tag.tag,
+    // Only for `OriginalTagCacheWriteInput`
+    ...("path" in tag
+      ? { path: tag.path, revalidatedAt: tag.revalidatedAt }
+      : {}),
+    stale: tag.stale,
+    expire: tag.expire,
+  });
 }
 
 export async function writeTags(
@@ -192,7 +202,7 @@ export async function writeTags(
     const tagKey = getTagKey(t);
     const shouldWrite = !store.writtenTags.has(tagKey);
     // We preemptively add the tag to the writtenTags set
-    // to avoid writing the same tag multiple times in the same request
+    // to avoid repeating the same write in the same request
     if (shouldWrite) {
       store.writtenTags.add(tagKey);
     }
