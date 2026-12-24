@@ -10,6 +10,7 @@ import { minifyAll } from "../minimize-js.js";
 import { ContentUpdater } from "../plugins/content-updater.js";
 import { openNextReplacementPlugin } from "../plugins/replacement.js";
 import { openNextResolvePlugin } from "../plugins/resolve.js";
+import { normalizePath } from "../utils/normalize-path.js";
 import { getCrossPlatformPathRegex } from "../utils/regex.js";
 import { bundleNextServer } from "./bundleNextServer.js";
 import { compileCache } from "./compileCache.js";
@@ -84,7 +85,7 @@ export async function createServerBundle(
       ({ relativePath }) =>
         relativePath.endsWith("page.js") || relativePath.endsWith("route.js"),
       ({ relativePath }) => {
-        const route = `app/${relativePath.replace(/\.js$/, "")}`;
+        const route = `app/${normalizePath(relativePath).replace(/\.js$/, "")}`;
         if (!foundRoutes.has(route)) {
           remainingRoutes.add(route);
         }
@@ -99,7 +100,7 @@ export async function createServerBundle(
       pagePath,
       ({ relativePath }) => relativePath.endsWith(".js"),
       ({ relativePath }) => {
-        const route = `pages/${relativePath.replace(/\.js$/, "")}`;
+        const route = `pages/${normalizePath(relativePath).replace(/\.js$/, "")}`;
         if (!foundRoutes.has(route)) {
           remainingRoutes.add(route);
         }
