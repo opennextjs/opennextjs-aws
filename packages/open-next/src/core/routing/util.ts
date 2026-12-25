@@ -315,7 +315,10 @@ export function convertBodyToReadableStream(
 }
 
 /**
- * Sets the static HTML cache policy without weakening a response's cache restrictions.
+ * Sets the static HTML cache policy on responses without a `Cache-Control`.
+ *
+ * Next.js does not set a `Cache-Control` on static HTML pages: an existing value comes from the user
+ * (middleware or `next.config`) and is kept as is.
  *
  * @param internalEvent The routed request
  * @param headers The outgoing headers to update in place
@@ -340,12 +343,11 @@ export function fixCacheHeaderForHtmlPages(
   // Requests containing an `x-middleware-prefetch` header must not be cached
   if (
     HtmlPages.includes(localizedPath) &&
-    !internalEvent.headers["x-middleware-prefetch"]
+    !internalEvent.headers["x-middleware-prefetch"] &&
+    !headers[CACHE_CONTROL_HEADER]
   ) {
-    headers[CACHE_CONTROL_HEADER] = resolveCacheControl(
-      headers[CACHE_CONTROL_HEADER],
-      "public, max-age=0, s-maxage=31536000, must-revalidate",
-    );
+    headers[CACHE_CONTROL_HEADER] =
+      "public, max-age=0, s-maxage=31536000, must-revalidate";
   }
 }
 

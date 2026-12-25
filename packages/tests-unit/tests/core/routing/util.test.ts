@@ -673,6 +673,42 @@ describe("fixCacheHeaderForHtmlPages", () => {
     );
   });
 
+  it.each([
+    { value: "public, s-maxage=60" },
+    { value: "max-age=60" },
+    { value: "private, no-store" },
+    { value: ["public", "s-maxage=60"] },
+  ])(
+    "should keep an existing cache-control header for html page ($value)",
+    ({ value }) => {
+      const headers = { "cache-control": value };
+      config.HtmlPages.push("/my-html-page");
+
+      fixCacheHeaderForHtmlPages(
+        {
+          rawPath: "/my-html-page",
+          headers: {},
+        },
+        headers,
+      );
+
+      expect(headers["cache-control"]).toEqual(value);
+    },
+  );
+
+  it.each(["/404", "/500"])(
+    "should replace an existing cache-control header for %s page",
+    (rawPath) => {
+      const headers = { "cache-control": "public, s-maxage=60" };
+
+      fixCacheHeaderForHtmlPages({ rawPath }, headers);
+
+      expect(headers["cache-control"]).toBe(
+        "private, no-cache, no-store, max-age=0, must-revalidate",
+      );
+    },
+  );
+
   it("should not add cache-control header for html page but with an `x-middleware-prefetch` header", () => {
     const headers: Record<string, string> = {};
     config.HtmlPages.push("/my-html-page");

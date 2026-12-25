@@ -1,3 +1,5 @@
+import { Writable } from "node:stream";
+
 import { HtmlPages } from "@opennextjs/aws/adapters/config/index.js";
 import {
   handleNoFallbackError,
@@ -583,6 +585,89 @@ describe("openNextHandler request context", () => {
       }
     },
   );
+
+  describe("Cache-Control of a static HTML page", () => {
+    const configured = "public, s-maxage=60";
+    const path = routingResult.internalEvent.rawPath;
+
+    beforeEach(() => {
+      HtmlPages.push(path);
+      nextHandler.mockImplementation((_req, res) => {
+        res.setHeader("Content-Type", "text/html");
+        res.end("<html></html>");
+      });
+    });
+
+    afterEach(() => {
+      HtmlPages.pop();
+    });
+
+    /**
+     * Runs `openNextHandler` with a stream creator.
+     *
+     * @returns The headers written to the stream
+     */
+    async function getStreamedHeaders() {
+      const writeHeaders = vi.fn(
+        (_prelude: { headers: Record<string, string> }) =>
+          new Writable({ write: (_chunk, _encoding, callback) => callback() }),
+      );
+      await openNextHandler(routingResult.internalEvent, {
+        streamCreator: { writeHeaders },
+      });
+      expect(writeHeaders).toHaveBeenCalledOnce();
+      return writeHeaders.mock.calls[0][0].headers;
+    }
+
+    it.each([
+      ["buffered", "middleware", configured],
+      ["buffered", "handler", configured],
+      ["buffered", "middleware", undefined],
+      ["streamed", "middleware", configured],
+      ["streamed", "handler", configured],
+      ["streamed", "middleware", undefined],
+    ] as const)(
+      "uses the one-year policy only without a user value (%s, %s priority, %s)",
+      async (mode, priority, value) => {
+        vi.stubGlobal("openNextConfig", {
+          dangerous: { headersAndCookiesPriority: () => priority },
+        });
+        vi.mocked(routingHandler).mockResolvedValue({
+          ...routingResult,
+          internalEvent: {
+            ...routingResult.internalEvent,
+            headers: value
+              ? { "x-opennext-next-config-response-cache-control": value }
+              : {},
+          },
+        });
+
+        const headers =
+          mode === "streamed"
+            ? await getStreamedHeaders()
+            : (await openNextHandler(routingResult.internalEvent)).headers;
+
+        expect(headers["cache-control"]).toBe(
+          value ?? "public, max-age=0, s-maxage=31536000, must-revalidate",
+        );
+      },
+    );
+
+    it("keeps the value of a streamed middleware response", async () => {
+      vi.mocked(routingHandler).mockResolvedValue({
+        type: "core",
+        statusCode: 200,
+        headers: { "cache-control": configured },
+        body: new Response("from the middleware").body as ReadableStream,
+        isBase64Encoded: false,
+      });
+
+      const headers = await getStreamedHeaders();
+
+      expect(headers["cache-control"]).toBe(configured);
+      expect(nextHandler).not.toHaveBeenCalled();
+    });
+  });
 
   /**
    * Runs `openNextHandler` and returns the request context seen by Next.js.
