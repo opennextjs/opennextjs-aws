@@ -102,8 +102,8 @@ export interface DangerousOptions {
    * for private pages. Recognized API routes and App Router route handlers do not have this exception.
    * With `"handler"`, the handler Cache-Control wins like the other headers, including over a
    * middleware `private, no-store`.
-   * With either priority, the cache policy OpenNext sets afterwards (static HTML pages, ISR) keeps
-   * those restrictions.
+   * With either priority, the ISR cache policy OpenNext sets afterwards keeps those restrictions,
+   * and the static HTML page policy is only set when there is no Cache-Control.
    *
    * This is executed for every request and after next config headers and middleware has executed,
    * including on cache-interception hits.
