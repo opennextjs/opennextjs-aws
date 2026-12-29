@@ -19,6 +19,12 @@ import { emptyReadableStream, toReadableStream } from "utils/stream";
 
 import { debug } from "../../adapters/logger";
 import { handleLocaleRedirect, isLocalizedPath, localizePath } from "./i18n";
+import {
+  checkHas,
+  getCompiledRegExp,
+  getHostname,
+  routeHasMatcher,
+} from "./routeHas";
 import { dynamicRouteMatcher, staticRouteMatcher } from "./routeMatcher";
 import {
   constructNextUrl,
@@ -31,31 +37,7 @@ import {
   unescapeRegex,
 } from "./util";
 
-const compiledRegExps = new Map<string, RegExp>();
-
-/**
- * Returns the compiled regular expression for a configured pattern.
- *
- * Patterns come from the Next.js config and manifests, so each one is compiled
- * on first use and reused by later requests. `lastIndex` is reset on every call
- * so a shared global or sticky expression always starts from the beginning.
- *
- * @param pattern The regular expression source
- * @param flags The optional regular expression flags
- * @returns The compiled regular expression
- * @throws {SyntaxError} When the pattern is invalid
- */
-export function getCompiledRegExp(pattern: string, flags = ""): RegExp {
-  const key = `/${pattern}/${flags}`;
-  let regExp = compiledRegExps.get(key);
-  if (!regExp) {
-    regExp = new RegExp(pattern, flags);
-    compiledRegExps.set(key, regExp);
-  }
-  regExp.lastIndex = 0;
-
-  return regExp;
-}
+export { getCompiledRegExp };
 
 /**
  * Returns the flags used to match the sources of `headers()` and `redirects()`.
@@ -70,45 +52,6 @@ function getCustomRouteFlags(): string {
 }
 
 /**
- * Tests a request value against a route condition.
- *
- * Repeated query parameters are present when their array exists, but configured
- * patterns match only the final entry, including an empty final entry. See
- * https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/shared/lib/router/utils/prepare-destination.ts#L92-L115
- *
- * @param value The scalar or repeated request value
- * @param pattern The optional configured condition pattern
- * @returns Whether the request value satisfies the condition
- * @throws {SyntaxError} When the configured pattern is invalid
- */
-function matchHasValue(
-  value: string | string[] | undefined,
-  pattern?: string,
-): boolean {
-  if (!value) return false;
-  if (!pattern) return true;
-
-  const candidate = Array.isArray(value) ? value.at(-1) : value;
-  return (
-    candidate !== undefined && getCompiledRegExp(`^${pattern}$`).test(candidate)
-  );
-}
-
-/**
- * Normalizes the request host for route-condition matching and captures.
- *
- * Next.js removes the port and lowercases the hostname before applying host
- * patterns. See
- * https://github.com/vercel/next.js/blob/ae745ba/packages/next/src/shared/lib/router/utils/prepare-destination.ts#L82-L88
- *
- * @param headers The request headers
- * @returns The normalized hostname, or undefined when no host is present
- */
-function getHostname(headers: Record<string, string>): string | undefined {
-  return headers.host?.split(":", 1)[0].toLowerCase();
-}
-
-/**
  * Removes characters unsupported by path-to-regexp parameter names.
  *
  * Next.js exposes value-less conditions under a name containing only ASCII
@@ -120,43 +63,6 @@ function getHostname(headers: Record<string, string>): string | undefined {
  */
 function getSafeParamName(name: string): string {
   return name.replaceAll(/[^a-zA-Z]/g, "");
-}
-
-const routeHasMatcher =
-  (
-    headers: Record<string, string>,
-    cookies: Record<string, string>,
-    query: Record<string, string | string[]>,
-  ) =>
-  (redirect: RouteHas): boolean => {
-    switch (redirect.type) {
-      case "header":
-        return matchHasValue(
-          headers[redirect.key.toLowerCase()],
-          redirect.value,
-        );
-      case "cookie":
-        return matchHasValue(cookies[redirect.key], redirect.value);
-      case "query":
-        return matchHasValue(query[redirect.key], redirect.value);
-      case "host":
-        return matchHasValue(getHostname(headers), redirect.value);
-      default:
-        return false;
-    }
-  };
-
-function checkHas(
-  matcher: ReturnType<typeof routeHasMatcher>,
-  has?: RouteHas[],
-  inverted = false,
-) {
-  return has
-    ? has.reduce((acc, cur) => {
-        if (acc === false) return false;
-        return inverted ? !matcher(cur) : matcher(cur);
-      }, true)
-    : true;
 }
 
 const getParamsFromSource =

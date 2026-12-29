@@ -14,6 +14,8 @@ import { getQueryFromIterator, parseHeaders } from "http/util.js";
 import type {
   FunctionsConfigManifest,
   MiddlewareManifest,
+  MiddlewareMatcher,
+  RouteHas,
 } from "types/next-types";
 import type {
   InternalEvent,
@@ -250,6 +252,27 @@ export function convertToQuery(querystring: string) {
   return queryObject;
 }
 
+export interface CompiledMiddlewareMatcher {
+  regexp: RegExp;
+  has?: RouteHas[];
+  missing?: RouteHas[];
+}
+
+function compileMiddlewareMatcher({
+  regexp,
+  has,
+  missing,
+}: Pick<
+  MiddlewareMatcher,
+  "regexp" | "has" | "missing"
+>): CompiledMiddlewareMatcher {
+  return {
+    regexp: new RegExp(regexp),
+    ...(has !== undefined ? { has } : {}),
+    ...(missing !== undefined ? { missing } : {}),
+  };
+}
+
 /**
  *
  * @__PURE__
@@ -257,17 +280,17 @@ export function convertToQuery(querystring: string) {
 export function getMiddlewareMatch(
   middlewareManifest: MiddlewareManifest,
   functionsManifest?: FunctionsConfigManifest,
-) {
+): CompiledMiddlewareMatcher[] {
   if (functionsManifest?.functions?.["/_middleware"]) {
     return (
       functionsManifest.functions["/_middleware"].matchers?.map(
-        ({ regexp }) => new RegExp(regexp),
-      ) ?? [/.*/]
+        compileMiddlewareMatcher,
+      ) ?? [{ regexp: /.*/ }]
     );
   }
   const rootMiddleware = middlewareManifest.middleware["/"];
   if (!rootMiddleware?.matchers) return [];
-  return rootMiddleware.matchers.map(({ regexp }) => new RegExp(regexp));
+  return rootMiddleware.matchers.map(compileMiddlewareMatcher);
 }
 
 /**
