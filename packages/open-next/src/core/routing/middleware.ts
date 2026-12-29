@@ -15,6 +15,7 @@ import { emptyReadableStream } from "utils/stream.js";
 
 import { getQueryFromSearchParams } from "../../overrides/converters/utils.js";
 import { localizePath } from "./i18n/index.js";
+import { checkHas, routeHasMatcher } from "./routeHas.js";
 import {
   convertBodyToReadableStream,
   getMiddlewareMatch,
@@ -84,12 +85,20 @@ export async function handleMiddleware(
   } catch {
     // An invalid encoding cannot provide a decoded pathname to match.
   }
+  const hasMatcher = routeHasMatcher(
+    internalEvent.headers,
+    internalEvent.cookies,
+    internalEvent.query,
+    "every-value",
+  );
   // Next.js also tries the decoded pathname for matching, while preserving the
   // encoded pathname in the request passed to middleware.
   const hasMatch = middleMatch.some(
-    (r) =>
-      r.test(normalizedPath) ||
-      (decodedPath !== undefined && r.test(decodedPath)),
+    ({ regexp, has, missing }) =>
+      (regexp.test(normalizedPath) ||
+        (decodedPath !== undefined && regexp.test(decodedPath))) &&
+      checkHas(hasMatcher, has) &&
+      checkHas(hasMatcher, missing, true),
   );
   if (!hasMatch) return internalEvent;
 

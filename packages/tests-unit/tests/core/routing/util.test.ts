@@ -532,7 +532,7 @@ describe("getMiddlewareMatch", () => {
     ).toEqual([]);
   });
 
-  it("returns a list of regular expressions for each matcher on the root", () => {
+  it("returns compiled matchers for each matcher on the root", () => {
     expect(
       getMiddlewareMatch({
         middleware: {
@@ -541,7 +541,97 @@ describe("getMiddlewareMatch", () => {
           },
         },
       }),
-    ).toEqual([/\//, /\/path/]);
+    ).toEqual([{ regexp: /\// }, { regexp: /\/path/ }]);
+  });
+
+  it("preserves has and missing conditions from MiddlewareManifest", () => {
+    const has = [{ type: "query", key: "k", value: "secret" }] as const;
+    const missing = [{ type: "header", key: "x-skip" }] as const;
+    expect(
+      getMiddlewareMatch({
+        middleware: {
+          "/": {
+            matchers: [{ regexp: "^/$", has: [...has], missing: [...missing] }],
+          },
+        },
+      }),
+    ).toEqual([{ regexp: /^\/$/, has: [...has], missing: [...missing] }]);
+  });
+
+  it("returns default catch-all matcher when FunctionsConfigManifest omits matchers", () => {
+    expect(
+      getMiddlewareMatch(
+        { middleware: {} },
+        {
+          version: 1,
+          functions: {
+            "/_middleware": {},
+          },
+        },
+      ),
+    ).toEqual([{ regexp: /.*/ }]);
+  });
+
+  it("returns an empty list when FunctionsConfigManifest matchers are empty", () => {
+    expect(
+      getMiddlewareMatch(
+        {
+          middleware: {
+            "/": {
+              matchers: [{ regexp: "/" }],
+            },
+          },
+        },
+        {
+          version: 1,
+          functions: {
+            "/_middleware": {
+              matchers: [],
+            },
+          },
+        },
+      ),
+    ).toEqual([]);
+  });
+
+  it("prefers FunctionsConfigManifest and preserves has and missing conditions", () => {
+    const has = [{ type: "cookie", key: "session", value: "valid" }] as const;
+    const missing = [
+      { type: "host", value: "bypass\\.example\\.com" },
+    ] as const;
+    expect(
+      getMiddlewareMatch(
+        {
+          middleware: {
+            "/": {
+              matchers: [{ regexp: "/ignored" }],
+            },
+          },
+        },
+        {
+          version: 1,
+          functions: {
+            "/_middleware": {
+              matchers: [
+                {
+                  regexp: "^/protected$",
+                  originalSource: "/protected",
+                  has: [...has],
+                  missing: [...missing],
+                },
+                {
+                  regexp: "^/public$",
+                  originalSource: "/public",
+                },
+              ],
+            },
+          },
+        },
+      ),
+    ).toEqual([
+      { regexp: /^\/protected$/, has: [...has], missing: [...missing] },
+      { regexp: /^\/public$/ },
+    ]);
   });
 });
 

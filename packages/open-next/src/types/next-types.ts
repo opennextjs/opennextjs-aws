@@ -172,15 +172,20 @@ export interface RoutesManifest {
   };
 }
 
+export interface MiddlewareMatcher {
+  regexp: string;
+  originalSource: string;
+  locale?: false;
+  has?: RouteHas[];
+  missing?: RouteHas[];
+}
+
 export interface MiddlewareInfo {
   files: string[];
   paths?: string[];
   name: string;
   page: string;
-  matchers: {
-    regexp: string;
-    originalSource: string;
-  }[];
+  matchers: MiddlewareMatcher[];
   wasm: {
     filePath: string;
     name: string;
@@ -241,12 +246,7 @@ export interface FunctionsConfigManifest {
     {
       maxDuration?: number | undefined;
       runtime?: "nodejs";
-      matchers?: Array<{
-        regexp: string;
-        originalSource: string;
-        has?: Rewrite["has"];
-        missing?: Rewrite["has"];
-      }>;
+      matchers?: MiddlewareMatcher[];
     }
   >;
 }
