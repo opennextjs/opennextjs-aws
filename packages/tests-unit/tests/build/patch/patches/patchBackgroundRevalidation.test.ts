@@ -140,6 +140,8 @@ describe("patchBackgroundRevalidation", () => {
     // Guarded by an unrelated context object
     "if(a&&!other.isOnDemandRevalidate&&(n(a),i=!0,!a.isStale||r.isPrefetch))return a;",
     "let t=!a.isStale||r.isPrefetch;if(!r.isOnDemandRevalidate)return t;",
+    // The on-demand revalidation check is in the body of the `if`, not in its condition
+    "if(a){if(!a.isStale||r.isPrefetch)return a;b=!r.isOnDemandRevalidate}",
   ])("Should not patch unrelated code: %s", (code) => {
     expect(patchCode(code, rule)).toBe(code);
   });
