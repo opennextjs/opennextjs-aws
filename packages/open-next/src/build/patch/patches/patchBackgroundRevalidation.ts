@@ -34,12 +34,14 @@ rule:
         stopBy: end
         has:
           field: condition
-          stopBy: end
-          any:
-            # Next 15.5+ and its minified runtime copies use the same context object
-            - pattern: "!$CONTEXT.isOnDemandRevalidate"
-            # Earlier unminified versions keep this flag in a local
-            - pattern: "!isOnDemandRevalidate"
+          # Nested: ast-grep 0.51.5+ rejects "field" combined with "stopBy: end"
+          has:
+            stopBy: end
+            any:
+              # Next 15.5+ and its minified runtime copies use the same context object
+              - pattern: "!$CONTEXT.isOnDemandRevalidate"
+              # Earlier unminified versions keep this flag in a local
+              - pattern: "!isOnDemandRevalidate"
 fix: |-
   (() => {
     if ($CONTEXT.isFallback) return $CONTEXT.isPrefetch || !$ENTRY.isStale;
